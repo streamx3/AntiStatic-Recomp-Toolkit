@@ -1421,6 +1421,12 @@ static uint32_t rect_lock(CPU *c, void *self, uint32_t sub, int lock_i, D3DSURFA
     int block, bpb = fmt_info(d->Format, &block);
     uint32_t rows = (d->Height + block - 1) / block;
     uint32_t bytes = (uint32_t)hl.Pitch * rows;
+    /* ATI1 / ATI2 (BC4 / BC5: 8 / 16 bytes a 4x4 block): DXVK reports a pitch of the width, as Windows
+       drivers did for these two, so pitch x height is not the level's size: twice too much for ATI1 (the
+       copies ran into the next levels and past the texture's memory), and too little for the 2x2 and 1x1
+       levels of both (half a block or less reached DXVK) */
+    if (d->Format == (D3DFORMAT)MAKEFOURCC('A', 'T', 'I', '1') || d->Format == (D3DFORMAT)MAKEFOURCC('A', 'T', 'I', '2'))
+        bytes = ((d->Width + 3) / 4) * ((d->Height + 3) / 4) * (d->Format == (D3DFORMAT)MAKEFOURCC('A', 'T', 'I', '1') ? 8u : 16u);
     uint32_t sh = 0;
     int keep = PORT_D3D9_KEEP_LOCK_COPIES && ((d->Usage & D3DUSAGE_DYNAMIC) || d->Pool == D3DPOOL_SYSTEMMEM);
     if (log_locks()) {

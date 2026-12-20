@@ -3,6 +3,15 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A lock of an ATI1 / ATI2 texture level copies the level's size** (runtime/d3d9/d3d9.c `rect_lock`):
+  DXVK reports a pitch of the width for these two block formats, so the bridge's pitch x height was twice
+  the level for ATI1 (its copies in and out ran into the next levels and, for a 1024x1024 level, 512 KB
+  past the texture's memory) and too little for the 2x2 and 1x1 levels of both (half a block or less
+  reached DXVK). The size is the level's 4x4 blocks now (8 bytes each for ATI1, 16 for ATI2).
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
