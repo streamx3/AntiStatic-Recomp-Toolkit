@@ -98,6 +98,15 @@ typedef uint64_t u64a __attribute__((may_alias, aligned(1)));
 #define GVOL volatile
 #endif
 #define MEMBARRIER() __asm__ __volatile__("" ::: "memory")
+/* PAUSE: a spin-wait hint with no architectural effect (codegen.py). Also a compiler barrier, so
+   a spin loop reads the word it waits on again on every pass. */
+#if defined(__x86_64__) || defined(__i386__)
+#define CPU_PAUSE() __asm__ __volatile__("pause" ::: "memory")
+#elif defined(__aarch64__)
+#define CPU_PAUSE() __asm__ __volatile__("yield" ::: "memory")
+#else
+#define CPU_PAUSE() MEMBARRIER()
+#endif
 
 static inline uint32_t R8(uint32_t a) { return *(GVOL u8a *)GP(a); }
 static inline uint32_t R16(uint32_t a) { return *(GVOL u16a *)GP(a); }

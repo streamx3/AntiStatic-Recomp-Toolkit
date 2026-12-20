@@ -274,6 +274,20 @@ case_moves:
         cbw
         cwd
         ret
+# pause: a spin-wait hint, no effect on registers, flags or memory (between a flag producer and its
+# pushfd, and in a loop)
+case_pause:
+        add eax, ebx
+        pause
+        FL 0
+        mov ecx, 5
+1:      pause
+        add [S + 0x20], edx
+        dec ecx
+        jnz 1b
+        pause
+        mov [R + 4], ecx
+        ret
 case_stack:
         pushad
         mov eax, 1

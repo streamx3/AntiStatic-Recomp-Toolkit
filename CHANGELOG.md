@@ -3,6 +3,15 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **`pause` is translated** (translator/codegen.py, runtime/cpu/cpu.h): `CPU_PAUSE()`, the host's `pause`
+  (`yield` on AArch64) with a compiler barrier, so a spin loop reads the word it waits on again on every
+  pass. It was an untranslated instruction that stopped the game when reached: 223 sites in Crysis' DLLs,
+  in their spin locks. Self-test: `case_pause`.
+- **Regenerate**: a program with `pause` (the translation log listed it as untranslated); others translate
+  the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

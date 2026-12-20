@@ -922,6 +922,9 @@ class FuncGen:
         a = i.addr
         self.cur = i
         E = self.emit
+        if m == 'pause':                    # spin-wait hint: no architectural effect (cpu.h CPU_PAUSE)
+            E('CPU_PAUSE();')
+            return False
         if m in ('nop', 'wait', 'fwait'):
             return False
         if m == 'mov' and any(o[0] == 'r' and o[1] in ('ds', 'es') for o in ops):
