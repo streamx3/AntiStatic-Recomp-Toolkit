@@ -53,7 +53,7 @@ SHIFTS = {'psllw': 'sll_epi16', 'pslld': 'sll_epi32', 'psllq': 'sll_epi64',
           'psrlw': 'srl_epi16', 'psrld': 'srl_epi32', 'psrlq': 'srl_epi64',
           'psraw': 'sra_epi16', 'psrad': 'sra_epi32'}
 SSE2_FP = (set(SD_ARITH) | set(PD_ARITH) |
-           {'sqrtsd', 'sqrtpd', 'movsd', 'movapd', 'movupd', 'movntpd', 'movlpd', 'movhpd',
+           {'movddup', 'sqrtsd', 'sqrtpd', 'movsd', 'movapd', 'movupd', 'movntpd', 'movlpd', 'movhpd',
             'movmskpd', 'shufpd', 'comisd', 'ucomisd', 'cvtss2sd', 'cvtsd2ss', 'cvtsi2sd',
             'cvtsd2si', 'cvttsd2si', 'cvtdq2pd', 'cvtpd2dq', 'cvttpd2dq', 'cvtps2pd', 'cvtpd2ps',
             'cvtpi2pd', 'cvtpd2pi', 'cvttpd2pi', 'pslldq', 'psrldq', 'pshufhw', 'pshuflw',
@@ -362,6 +362,12 @@ class SimdGen:
             kind = m[-2:]
             E(self.put_pd(ops[0], '_mm_cmp%s_%s(%s, %s)' % (m[3:-2], kind, self.pd(ops[0]),
                                                              self.pd(ops[1], 8 if kind == 'sd' else None))))
+            return False
+        if m == 'movddup':              # SSE3: the low double into both halves
+            if self.is_x(ops[1]):
+                E(self.put_pd(ops[0], '_mm_unpacklo_pd(%s, %s)' % (self.pd(ops[1]), self.pd(ops[1]))))
+            else:
+                E(self.put_pd(ops[0], '_mm_load1_pd((const double *)GP(%s))' % self.ea(ops[1])))
             return False
         if m == 'movsd':
             if self.is_x(ops[0]) and self.is_x(ops[1]):

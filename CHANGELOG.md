@@ -3,6 +3,13 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **SSE3 `movddup` is translated** (translator/simd.py): `_mm_load1_pd` from memory (an 8-byte read, any
+  alignment), `_mm_unpacklo_pd(x, x)` from a register. It was untranslated. Found in Wine's msvcr80.
+  Self-test: `case_sse3_movddup`.
+- **Regenerate**: a program with `movddup` (listed as untranslated); others translate the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

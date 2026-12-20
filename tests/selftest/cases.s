@@ -629,6 +629,19 @@ case_sse2_int:
         movdqu [R + 16], xmm2
         movdqu [R + 32], xmm3
         ret
+# SSE3 movddup: the low double into both halves, from memory (also misaligned), from a register and from
+# the same register
+case_sse3_movddup:
+        movddup xmm0, qword ptr [S + 0x100]
+        movupd [R + 0], xmm0
+        movsd xmm1, qword ptr [S + 0x108]
+        movddup xmm2, xmm1
+        movupd [R + 16], xmm2
+        movddup xmm3, qword ptr [S + 0x13]
+        movupd [R + 32], xmm3
+        movddup xmm3, xmm3
+        movupd [R + 48], xmm3
+        ret
 case_mmx:
         movd mm0, eax
         movd mm1, ebx
