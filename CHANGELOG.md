@@ -3,6 +3,21 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **DllMain and TLS callbacks run under a loader lock** (runtime/win32/main.c), as on Windows: one
+  process-wide recursive lock around PROCESS_ATTACH (start-up and LoadLibrary) and each new thread's
+  THREAD_ATTACH calls. Without it threads started back to back ran their attach phases at the same time and
+  reached their first instructions microseconds apart instead of one attach phase apart: in Crysis' dedicated
+  server two network threads that each insert into an unlocked map first thing broke it in 28 of 120 boots
+  (a crash in some), and in 0 of 80 with the lock. It also keeps a new thread's THREAD_ATTACH from reaching a
+  DLL whose PROCESS_ATTACH is still running, and the process start-up holds it until the start-up DLLs are
+  started and the program's TLS callbacks called, so a thread made meanwhile begins after that (CreateThread:
+  "they do not begin execution until DLL initialization is done"). In `--test` a waiting thread hands the
+  turn on (det_yield). Stub game: `thread_attach_overlap` (four threads started at once; 1 on v0.2.65),
+  `startup_thread_after_init` (a thread made by the program's TLS callback at start-up; 0 on v0.2.65).
+- No regenerate (the runtime only). Timing only: what a thread does is unchanged.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

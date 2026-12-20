@@ -38,7 +38,11 @@ static int mix(CPU *c)
         memcpy(&c->xmm[3], q, 16);
     }
     if (m && !strcmp(m, "mem"))                               /* (a stray write into the caller's frame, */
-        W32(entry + 0x100, R32(entry + 0x100) ^ 1);           /*  past the slots: AUDIT_MEM's) */
+        W32(entry + 0x40, R32(entry + 0x40) ^ 1);             /*  past the slots: AUDIT_MEM's; 0x100 was
+                                                                  past the main thread's stack top, in
+                                                                  what lies above it, which a thread made
+                                                                  at start-up turns into its own stack,
+                                                                  which the audit leaves out) */
     if (m && !strcmp(m, "nan") && (a & 0x7fc00000u) == 0x7fc00000u)
         h++;                                                  /* (only a NaN input shows it: AUDIT_TAINT's) */
     return decomp_ret(c, entry, h, 0);                        /* cdecl: the caller pops */

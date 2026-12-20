@@ -36,6 +36,9 @@ __attribute__((section(".tls$ZZZ"))) char _tls_end = 0;
 __attribute__((section(".CRT$XLA"))) PIMAGE_TLS_CALLBACK __xl_a = 0;
 __attribute__((section(".CRT$XLZ"))) PIMAGE_TLS_CALLBACK __xl_z = 0;
 static volatile LONG tls_attach[4];      /* callbacks seen, by reason */
+static volatile LONG attach_probe, attach_inside, attach_overlap;   /* (loader_lock_test) */
+static volatile LONG startup_cb_done, startup_thread_saw;          /* (loader_lock_test) */
+static HANDLE startup_thread;
 static void NTAPI tls_cb(PVOID module, DWORD reason, PVOID reserved);
 __attribute__((section(".CRT$XLB"), used)) PIMAGE_TLS_CALLBACK tls_cb_entry = tls_cb;
 __attribute__((used)) const IMAGE_TLS_DIRECTORY32 _tls_used = {
@@ -43,13 +46,27 @@ __attribute__((used)) const IMAGE_TLS_DIRECTORY32 _tls_used = {
     (DWORD)(UINT_PTR)(&__xl_a + 1), 0, 0};
 static __thread unsigned tls_value = 0x1234;
 static __thread unsigned tls_zeroed[8];
+static DWORD WINAPI startup_worker(LPVOID arg) { (void)arg; startup_thread_saw = startup_cb_done; return 0; }
 static void NTAPI tls_cb(PVOID module, DWORD reason, PVOID reserved)
 {
     (void)reserved;
     if (reason < 4 && module == GetModuleHandleA(NULL))
         InterlockedIncrement(&tls_attach[reason]);
+    if (reason == DLL_PROCESS_ATTACH && module == GetModuleHandleA(NULL)) {
+        /* a thread made during start-up (here, before the entry point): it must not begin before the
+           start-up is done (loader_lock_test) */
+        startup_thread = CreateThread(NULL, 0, startup_worker, NULL, 0, NULL);
+        Sleep(20);                      /* (time for it to run, were it let) */
+        startup_cb_done = 1;
+    }
     if (reason == DLL_THREAD_ATTACH)
         tls_zeroed[7] = 0x77;           /* the new thread's own block, before its start function */
+    if (reason == DLL_THREAD_ATTACH && attach_probe) {
+        if (InterlockedIncrement(&attach_inside) > 1)
+            attach_overlap = 1;
+        Sleep(5);                       /* (time for another thread's attach to come in, were it let) */
+        InterlockedDecrement(&attach_inside);
+    }
 }
 static unsigned worker_tls, worker_tls7;
 
@@ -390,6 +407,27 @@ static void window_test(void)
    address, the TLS template's value again); a thread that ends holding a mutex abandons it
    (WAIT_ABANDONED); GetCurrentThread() duplicated is a real handle to that thread (a waiter
    on the main thread's sees it running) */
+/* THE LOADER LOCK: new threads' DLL_THREAD_ATTACH calls (every DLL's TLS callbacks and DllMain, then
+   this program's TLS callbacks) run one thread at a time, as under Windows' loader lock: four threads
+   started at once, whose attach (tls_cb) waits a little, never overlap. And the thread this program's
+   TLS callback made during start-up began only once the start-up was done: it found the callback
+   finished (1) */
+static DWORD WINAPI idle_worker(LPVOID arg) { (void)arg; return 0; }
+static void loader_lock_test(void)
+{
+    HANDLE t[4];
+    attach_probe = 1;
+    for (int i = 0; i < 4; i++)
+        t[i] = CreateThread(NULL, 0, idle_worker, NULL, 0, NULL);
+    for (int i = 0; i < 4; i++) {
+        WaitForSingleObject(t[i], 10000);
+        CloseHandle(t[i]);
+    }
+    attach_probe = 0;
+    line("thread_attach_overlap", (unsigned)attach_overlap);
+    line("startup_thread_after_init", (unsigned)startup_thread_saw);
+}
+
 static volatile DWORD seen_local[2], seen_tls[2];
 static HANDLE mtx, main_dup;
 static DWORD WINAPI reuse_worker(LPVOID arg)
@@ -445,6 +483,10 @@ static void link_test(void)
 
 void __stdcall start(void)
 {
+    /* the thread made during start-up (tls_cb) has ended before anything here, so the same threads are
+       counted in every run (tls_callbacks_process_thread_detach) */
+    WaitForSingleObject(startup_thread, 10000);
+    CloseHandle(startup_thread);
     put("stub game\n");
     const char *cmd = GetCommandLineA();
     put("cmdline "); put(cmd); put("\n");
@@ -504,6 +546,7 @@ void __stdcall start(void)
     miles_test();
     link_test();
     window_test();
+    loader_lock_test();
     thread_test();
 
     /* the game's CD (port.h PORT_CD_LABEL): drive D:, its label, a file on it */
