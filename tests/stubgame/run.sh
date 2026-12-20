@@ -122,6 +122,20 @@ else
     echo "stub game (test throw, wchar_t*): FAILED (exit $code; $B/run_throw_w.log)"
     fail=1
 fi
+# The program's own arguments after "--" (main.c guest_command_line): its command line ends with them,
+# each quoted so that the C runtime's parser gives it back
+rm -f $B/user/result.txt
+set +e
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_args.log" \
+    -- +map "two words" 'q"x' >/dev/null 2>&1
+code=$?
+set -e
+if [ $code = 42 ] && grep -qxF 'cmdline "C:\Stub\stub.exe" -test +map "two words" "q\"x"' $B/user/result.txt; then
+    echo "stub game (arguments after --): ok"
+else
+    echo "stub game (arguments after --): FAILED (exit $code; $B/run_args.log: $(grep '^cmdline' $B/user/result.txt 2>/dev/null))"
+    fail=1
+fi
 # The per-function check (runtime/rewrite/fncheck.c) through the A/B script: stub_mix's rewrite
 # against its translation must be the same on every input of fncheck.spec, and the deliberate bug
 # (STUB_MIX_MUTANT=1, an input the game never gives) must show as DIFFER

@@ -21,6 +21,8 @@ void dlls_thread_notify(CPU *c, int reason);           /* DLL_THREAD_ATTACH 2 / 
 const char *port_getenv(const char *name);
 const char *port_exe_path(void);            /* the program file inside PORT_VROOT */
 const char *port_cmdline_exe(void);         /* the program as its command line names it (PORT_CMDLINE_EXE) */
+extern const char *runtime_guest_args;      /* what followed "--" on the host command line, quoted (or NULL) */
+char *guest_command_line(const char *exe);  /* "<VROOT>\<exe>" PORT_CMDLINE_ARGS runtime_guest_args (malloc'd) */
 int port_file_hidden(const char *winpath);
 
 /* ------------------------------------------------------------------ logging */

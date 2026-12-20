@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **`-- ARGS...` on the runtime's command line are the program's arguments** (runtime/win32/main.c,
+  kernel32.c, kernel32x.c): everything after `--` is appended to the program's command line, after
+  `PORT_CMDLINE_ARGS`, each argument quoted so that the C runtime's argv parser and CommandLineToArgvW give
+  it back as typed; GetCommandLineA/W share `guest_command_line()` (no more 600-byte buffer). A dedicated
+  server takes its map and settings that way (`... -- +map <level> +sv_maxplayers 8`). Without `--` the
+  command line is as before. Stub game: a run with `-- +map "two words" 'q"x'` must end its `cmdline` line
+  with them, quoted (v0.2.65 rejects `--`); its other runs pass no `--` and are unchanged.
+- No regenerate.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

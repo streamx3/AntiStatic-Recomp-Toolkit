@@ -49,9 +49,9 @@ static uint32_t cmdline_a, cmdline_w_env, env_a, module_name;
 API(KERNEL32, GetCommandLineA, 0)
 {
     if (!cmdline_a) {
-        char b[600];
-        snprintf(b, sizeof b, "\"%s\\%s\"%s" PORT_CMDLINE_ARGS, virtual_game_root(), port_cmdline_exe(), *PORT_CMDLINE_ARGS ? " " : "");
+        char *b = guest_command_line(port_cmdline_exe());
         cmdline_a = gstrdup(b);
+        free(b);
     }
     return cmdline_a;
 }

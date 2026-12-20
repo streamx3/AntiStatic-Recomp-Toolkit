@@ -88,6 +88,50 @@ const char *port_cmdline_exe(void)
     return port_exe_path();
 #endif
 }
+/* the guest's command line: "<VROOT>\<exe>" PORT_CMDLINE_ARGS, then whatever followed "--" on the host's
+   command line (runtime_guest_args), each argument quoted so that CommandLineToArgvW and the C runtime's
+   argv parser give it back as it was [verified: a guest splitting GetCommandLineA by those rules got
+   back every argument of a hard set (empty, backslashes before and after quotes and at the end, a UNC
+   path, a lone quote, two spaces, a tab), and so did __getmainargs] */
+const char *runtime_guest_args;
+static void quote_arg(char *out, size_t n, size_t *k, const char *a)
+{
+    int q = !*a || strpbrk(a, " \t\"") != NULL;
+#define PUT(ch) do { if (*k + 1 < n) out[(*k)++] = (ch); } while (0)
+    if (q) PUT('"');
+    for (const char *p = a; *p; p++) {
+        size_t bs = 0;
+        while (*p == '\\') { bs++; p++; }
+        if (!*p) { for (size_t i = 0; i < (q ? 2 * bs : bs); i++) PUT('\\'); break; }  /* before the closing quote: doubled */
+        if (*p == '"') { for (size_t i = 0; i < 2 * bs + 1; i++) PUT('\\'); PUT('"'); continue; }
+        for (size_t i = 0; i < bs; i++) PUT('\\');
+        PUT(*p);
+    }
+    if (q) PUT('"');
+#undef PUT
+    out[*k < n ? *k : n - 1] = 0;
+}
+static void guest_args_set(int argc, char **argv, int from)
+{
+    size_t n = 1, k = 0;
+    for (int i = from; i < argc; i++) n += 3 * strlen(argv[i]) + 4;
+    char *b = malloc(n);
+    for (int i = from; i < argc; i++) {
+        if (k) b[k++] = ' ';
+        quote_arg(b, n, &k, argv[i]);
+    }
+    b[k] = 0;
+    runtime_guest_args = b;
+}
+char *guest_command_line(const char *exe)
+{
+    const char *extra = runtime_guest_args ? runtime_guest_args : "";
+    size_t n = strlen(virtual_game_root()) + strlen(exe) + sizeof PORT_CMDLINE_ARGS + strlen(extra) + 8;
+    char *b = malloc(n);
+    snprintf(b, n, "\"%s\\%s\"%s%s%s%s", virtual_game_root(), exe, *PORT_CMDLINE_ARGS ? " " : "", PORT_CMDLINE_ARGS,
+             *extra ? " " : "", extra);
+    return b;
+}
 double host_ms(void) { return real_ms(); }      /* the host's clock, whatever --test does */
 
 static double real_ms(void)
@@ -1439,6 +1483,7 @@ static void usage(void)
             "              [--test] [--hash FILE] [--hash-every N] [--dump-memory FRAME FILE] [--fncheck SPEC]\n"
             "              [--option KEY=VALUE]   (see options.txt in the user folder)\n"
             "              [--trace-calls FILE]   (every call into the runtime by name, a line each)\n"
+            "              [-- ARGS...]           (appended to the program's command line)\n"
             "  --test  deterministic run: virtual clock, timers at frame ends, no real-time sound\n"
             "  --log  comma list: api,file,d3d,ddraw,sound,input,win,mem,thread,reg,draw,all\n");
     port_usage();
@@ -1479,6 +1524,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "--")) { guest_args_set(argc, argv, i + 1); break; }   /* the rest: the program's */
         if (!strcmp(a, "--game") && v) { snprintf(game_dir, sizeof game_dir, "%s", v); i++; }
         else if (!strcmp(a, "--user") && v) { snprintf(user_dir, sizeof user_dir, "%s", v); i++; }
         else if (!strcmp(a, "--cd") && v) { snprintf(cd_dir, sizeof cd_dir, "%s", v); i++; }
