@@ -26,6 +26,11 @@
 
 unsigned log_mask = LOG_ALWAYS;
 char game_dir[1024];
+/* where the module images are read from (--modules DIR; default: game_dir): lets a port map
+   patched copies of some DLLs (their build config's sha256 is the patched file's) while the game
+   folder itself stays read-only. Only the loader reads it: a program that opens its own DLL as a
+   file still gets the game folder's. */
+char module_dir[1024];
 char user_dir[1024];
 uint32_t image_base = IMAGE_BASE;
 CPU *main_cpu;
@@ -611,7 +616,7 @@ int loader_module_at(int i, uint32_t *base, uint32_t *size)
 static void load_module(const ModuleEntry *me)
 {
     char path[1200];
-    snprintf(path, sizeof path, "%s/%s", game_dir, me->file);
+    snprintf(path, sizeof path, "%s/%s", *module_dir ? module_dir : game_dir, me->file);
     int fd = open(path, O_RDONLY);
     if (fd < 0)
         fatal("cannot open %s: %s", path, strerror(errno));
@@ -1438,6 +1443,7 @@ static void usage(void)
             "usage: " PORT_SLUG " [--game DIR] [--user DIR] [--log LIST] [--window|--fullscreen] [--frames N] [--seconds S]\n"
             "              [--test] [--hash FILE] [--hash-every N] [--dump-memory FRAME FILE] [--fncheck SPEC]\n"
             "              [--option KEY=VALUE]   (see options.txt in the user folder)\n"
+            "              [--modules DIR]        (the program and DLL files to map: default the game folder)\n"
             "              [--trace-calls FILE]   (every call into the runtime by name, a line each)\n"
             "  --test  deterministic run: virtual clock, timers at frame ends, no real-time sound\n"
             "  --log  comma list: api,file,d3d,ddraw,sound,input,win,mem,thread,reg,draw,all\n");
@@ -1480,6 +1486,7 @@ int main(int argc, char **argv)
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--game") && v) { snprintf(game_dir, sizeof game_dir, "%s", v); i++; }
+        else if (!strcmp(a, "--modules") && v) { snprintf(module_dir, sizeof module_dir, "%s", v); i++; }
         else if (!strcmp(a, "--user") && v) { snprintf(user_dir, sizeof user_dir, "%s", v); i++; }
         else if (!strcmp(a, "--cd") && v) { snprintf(cd_dir, sizeof cd_dir, "%s", v); i++; }
         else if (!strcmp(a, "--shot") && i + 2 < argc && nshots < 64) {

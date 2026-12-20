@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **`--modules DIR`** (runtime/win32/main.c): the loader maps the program and its DLLs from DIR instead of
+  the game folder, which stays the program's read-only C:\ (files, data). A port can then run patched copies
+  of some DLLs (their build config's sha256 is the patched file's) without writing into the player's game
+  folder: Crysis' dedicated server runs on launcher-patched DLLs that way. Only the loader reads it; a
+  program that opens its own DLL as a file gets the game folder's. Without the option nothing changes.
+  Checked with that server. Stub game: a run with its program file only in a `--modules` folder gives the
+  same result (v0.2.65 rejects the option).
+- No regenerate.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

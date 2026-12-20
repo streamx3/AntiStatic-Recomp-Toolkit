@@ -97,6 +97,25 @@ for mode in on off; do
         fail=1
     fi
 done
+# --modules DIR (main.c): the program and DLL files mapped from DIR, the game folder (its files, the CD)
+# without them
+rm -rf $B/game_nomodules $B/modules $B/user/result.txt
+mkdir -p $B/modules
+cp -r $B/game $B/game_nomodules
+for f in $B/game_nomodules/*.exe $B/game_nomodules/*.dll; do
+    [ -e "$f" ] && mv "$f" $B/modules/
+done
+set +e
+$B/stub --game "$PWD/$B/game_nomodules" --modules "$PWD/$B/modules" --user "$PWD/$B/user" --test --hidden \
+    --logfile "$PWD/$B/run_modules.log" >/dev/null 2>&1
+code=$?
+set -e
+if [ $code = 42 ] && cmp -s $B/user/result.txt tests/stubgame/expected.txt; then
+    echo "stub game (--modules): ok"
+else
+    echo "stub game (--modules): FAILED (exit $code; $B/run_modules.log)"
+    fail=1
+fi
 # The test throw (eh.c eh_test_throw, HOOKS 'test_throw'): eh_throw1's 1st call throws a C++ int from
 # its first instruction instead; eh_cxx's catch takes it, so the result is the same
 rm -f $B/user/result.txt
