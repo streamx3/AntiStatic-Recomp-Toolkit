@@ -82,17 +82,20 @@ for mode in on off; do
     rm -f $B/user/result.txt
     set +e
     if [ $mode = on ]; then off=; else off=all; fi
-    STUB_DECOMP_OFF=$off $B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_$mode.log" >/dev/null 2>&1
+    STUB_DECOMP_OFF=$off $B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_$mode.log" >$B/stdout_$mode.txt 2>/dev/null
     code=$?
     set -e
     want="rewrite: $([ $mode = on ] && echo 1 || echo 0) rewritten functions in, 1 stack fixes"
+    # (its console output: on stdout as written, nothing else there)
+    printf 'stub game on stdout\nstub game on the console \303\251\n' > $B/stdout_want.txt
     if [ $code = 42 ] && cmp -s $B/user/result.txt tests/stubgame/expected.txt && grep -q "$want" $B/run_$mode.log &&
-       grep -q "stub: the port's hook on stub_mix ran" $B/run_$mode.log; then
+       grep -q "stub: the port's hook on stub_mix ran" $B/run_$mode.log && cmp -s $B/stdout_$mode.txt $B/stdout_want.txt; then
         echo "stub game (rewrites $mode): ok"
     else
         echo "stub game (rewrites $mode): FAILED (exit $code; $B/run_$mode.log, diff below)"
         grep -q "$want" $B/run_$mode.log || echo "(no log line: $want)"
         grep -q "stub: the port's hook" $B/run_$mode.log || echo "(the port's hook around the rewrite did not run: INNER_HOOKS)"
+        cmp -s $B/stdout_$mode.txt $B/stdout_want.txt || echo "(its console output is not on stdout as written: $B/stdout_$mode.txt)"
         diff tests/stubgame/expected.txt $B/user/result.txt || true
         fail=1
     fi

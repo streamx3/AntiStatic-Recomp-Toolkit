@@ -22,6 +22,8 @@ const char *port_getenv(const char *name);
 const char *port_exe_path(void);            /* the program file inside PORT_VROOT */
 const char *port_cmdline_exe(void);         /* the program as its command line names it (PORT_CMDLINE_EXE) */
 int port_file_hidden(const char *winpath);
+int std_handle_fd(uint32_t h);               /* files.c: a std handle's host descriptor, else -1 */
+void host_write(int fd, const char *s, size_t n);   /* files.c: all of s to a host descriptor */
 
 /* ------------------------------------------------------------------ logging */
 enum { LOG_API = 1, LOG_FILE = 2, LOG_D3D = 4, LOG_DDRAW = 8, LOG_SOUND = 16, LOG_INPUT = 32,

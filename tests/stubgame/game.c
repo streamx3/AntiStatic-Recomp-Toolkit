@@ -446,6 +446,12 @@ static void link_test(void)
 void __stdcall start(void)
 {
     put("stub game\n");
+    /* a console program's output reaches the host's stdout as written (run.sh checks the lines):
+       WriteFile to the output handle, and WriteConsoleW's UTF-16 as UTF-8 */
+    HANDLE so = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD sw;
+    WriteFile(so, "stub game on stdout\n", 20, &sw, NULL);
+    WriteConsoleW(so, L"stub game on the console \x00e9\n", 27, &sw, NULL);
     const char *cmd = GetCommandLineA();
     put("cmdline "); put(cmd); put("\n");
     line("module_is_image", GetModuleHandleA(NULL) == (HMODULE)0x400000);

@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A console program's output goes to the host's stdout and stderr** (runtime/win32/files.c, kernel32x.c):
+  WriteFile to the std output or error handle and WriteConsoleA/W (UTF-16 as UTF-8) write the bytes as they
+  are, as a console shows them; the log keeps a copy under `--log file`. They were only logged, echoed to
+  stderr with the log's time stamps, which made a dedicated server's console (Crysis') unreadable and
+  unpipeable. WriteConsoleA/W on a handle that is not a std one now fail with ERROR_INVALID_HANDLE, as on
+  Windows (they reported success for any handle). Stub game: it writes a line with WriteFile and one with
+  WriteConsoleW (an e acute), and run.sh wants exactly those two lines on its stdout (empty on v0.2.65).
+- No regenerate. **Changed:** without `--log file`, a program's console output is no longer in the log file.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

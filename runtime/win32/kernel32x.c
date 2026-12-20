@@ -712,19 +712,40 @@ API(KERNEL32, ReadConsoleInputW, 4) { set_last_error(6); return 0; }
 API(KERNEL32, ReadConsoleA, 5) { set_last_error(6); return 0; }
 API(KERNEL32, ReadConsoleW, 5) { set_last_error(6); return 0; }
 
+/* console output goes to the host's stdout (stderr for the error handle) and, under --log file, to the
+   log; a handle that is not a std one fails with ERROR_INVALID_HANDLE, as a handle that is no console
+   does on Windows (it was logged and reported written, whatever the handle) */
 API(KERNEL32, WriteConsoleA, 5)
 {
-    LOG(LOG_ALWAYS, "console: %.*s", (int)ARG(2), gstr(ARG(1)));
+    int fd = std_handle_fd(ARG(0));
+    if (fd != 1 && fd != 2) { set_last_error(6); return 0; }
+    LOG(LOG_FILE, "console: %.*s", (int)ARG(2), gstr(ARG(1)));
+    host_write(fd, gptr(ARG(1)), ARG(2));
     if (ARG(3)) W32(ARG(3), ARG(2));
     return 1;
 }
 
 API(KERNEL32, WriteConsoleW, 5)
 {
-    char b[2048];
-    gwstr(ARG(1), b, sizeof b);
-    if (ARG(2) < sizeof b) b[ARG(2)] = 0;
-    LOG(LOG_ALWAYS, "console: %s", b);
+    int fd = std_handle_fd(ARG(0));
+    if (fd != 1 && fd != 2) { set_last_error(6); return 0; }
+    /* UTF-16 -> UTF-8 (surrogate pairs joined) */
+    uint32_t n = ARG(2), s = ARG(1);
+    char *b = malloc(4 * (size_t)n + 1);
+    size_t k = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t ch = R16(s + 2 * i);
+        if (ch >= 0xd800 && ch < 0xdc00 && i + 1 < n && R16(s + 2 * i + 2) >= 0xdc00 && R16(s + 2 * i + 2) < 0xe000)
+            ch = 0x10000 + ((ch - 0xd800) << 10) + (R16(s + 2 * ++i) - 0xdc00);
+        if (ch < 0x80) b[k++] = (char)ch;
+        else if (ch < 0x800) { b[k++] = (char)(0xc0 | ch >> 6); b[k++] = (char)(0x80 | (ch & 0x3f)); }
+        else if (ch < 0x10000) { b[k++] = (char)(0xe0 | ch >> 12); b[k++] = (char)(0x80 | ((ch >> 6) & 0x3f)); b[k++] = (char)(0x80 | (ch & 0x3f)); }
+        else { b[k++] = (char)(0xf0 | ch >> 18); b[k++] = (char)(0x80 | ((ch >> 12) & 0x3f)); b[k++] = (char)(0x80 | ((ch >> 6) & 0x3f)); b[k++] = (char)(0x80 | (ch & 0x3f)); }
+    }
+    b[k] = 0;
+    LOG(LOG_FILE, "console: %s", b);
+    host_write(fd, b, k);
+    free(b);
     if (ARG(3)) W32(ARG(3), ARG(2));
     return 1;
 }

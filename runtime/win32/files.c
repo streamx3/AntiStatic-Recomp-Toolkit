@@ -284,6 +284,25 @@ static File *file_of(uint32_t h)
 {
     return handle_get(h, H_FILE);
 }
+/* the host descriptor of a std handle (0, 1, 2), -1 for anything else (kernel32x.c's console writes) */
+int std_handle_fd(uint32_t h)
+{
+    File *f = file_of(h);
+    return f && f->is_std ? f->fd : -1;
+}
+/* all of s to a host descriptor (a console program's output to stdout / stderr) */
+void host_write(int fd, const char *s, size_t n)
+{
+    while (n) {
+        ssize_t r = write(fd, s, n);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        s += r;
+        n -= (size_t)r;
+    }
+}
 
 void files_init(void)
 {
@@ -478,7 +497,12 @@ API(KERNEL32, WriteFile, 5)
     if (!f) { set_last_error(6); return 0; }
     uint32_t n = ARG(2);
     if (f->is_std) {
-        LOG(LOG_ALWAYS, "program wrote to std%d: %.*s", f->fd, (int)n, gptr(ARG(1)));
+        /* a console program's output goes to the host's stdout / stderr, as a console would show it,
+           and to the log under --log file (it was logged only, and echoed to stderr with the log's
+           time stamps); a write to stdin's handle is logged as before */
+        LOG(f->fd ? LOG_FILE : LOG_ALWAYS, "program wrote to std%d: %.*s", f->fd, (int)n, gptr(ARG(1)));
+        if (f->fd == 1 || f->fd == 2)
+            host_write(f->fd, gptr(ARG(1)), n);
         if (ARG(3)) W32(ARG(3), n);
         return 1;
     }
