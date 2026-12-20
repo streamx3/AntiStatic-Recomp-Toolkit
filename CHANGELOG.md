@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A Direct3D 9 device is destroyed at its last Release** (runtime/d3d9/d3d9_msaa.c `msaa_device`): with
+  antialiasing off (the default) the bridge kept the reference `GetDepthStencilSurface` gave it on the
+  device's own depth buffer, for ever. The program's last `Release` of its device returned 1, DXVK never
+  destroyed the device, IDirect3D9 kept one reference per device made, and on Wayland a second
+  `CreateDevice` on the same window ended the connection ("Surface already has a tearing controller";
+  every later Present then failed inside DXVK while returning S_OK). The reference is given back at once
+  now. With antialiasing on (2x, 4x, 8x) the bridge still holds its references until a Reset, as before.
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

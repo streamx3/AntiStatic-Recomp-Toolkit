@@ -50,7 +50,15 @@ void msaa_device(void *dev)
     overlay = 0;
     if (((HRESULT (*)(void *, void **))VT(dev)[40])(dev, &o) >= 0 && o) {
         dev_ds = o;
-        want_ds = o;                            /* (the reference Get gave) */
+        if (level) {
+            want_ds = o;                        /* (the reference Get gave) */
+        } else {
+            /* antialiasing off: nothing here uses the surface, and the reference kept the device
+               alive for ever (the program's last Release of its device returned 1, DXVK never
+               destroyed it, and IDirect3D9 kept one reference per device made) */
+            want_ds = NULL;
+            REL(o);
+        }
     }
     o = NULL;
     if (((HRESULT (*)(void *, UINT, UINT, D3DBACKBUFFER_TYPE, void **))VT(dev)[18])(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &o) >= 0 && o) {
