@@ -503,6 +503,41 @@ case_x87_consts:
         fstp qword ptr [R + 8]
         fstp qword ptr [R + 16]
         ret
+# fxam on an empty register (C3 C2 C0 = 1 0 1; C1, 0x200, is left out: after fninit it is the sign of
+# whatever the register held), on a loaded one, and the spill loop of Wine's msvcr80 _CIpow & co:
+# store ST(0) until fxam says empty (3 values: 3 stores)
+case_x87_fxam_empty:
+        fninit
+        fxam
+        fnstsw ax
+        and eax, 0x4500
+        mov dword ptr [R + 0], eax
+        fld qword ptr [S + 0x100]
+        fxam
+        fnstsw ax
+        and eax, 0x4500
+        mov dword ptr [R + 4], eax
+        fstp qword ptr [R + 8]
+        fxam
+        fnstsw ax
+        and eax, 0x4500
+        mov dword ptr [R + 16], eax
+        fld1
+        fldz
+        fld qword ptr [S + 0x108]
+        xor ecx, ecx
+1:      fxam
+        fnstsw ax
+        and ax, 0x4500
+        cmp ax, 0x4100
+        je 2f
+        fstp qword ptr [ecx * 8 + R + 24]
+        inc ecx
+        cmp ecx, 8
+        jb 1b
+2:      mov dword ptr [R + 96], ecx
+        xor eax, eax
+        ret
 
 # packed BCD (fbld / fbstp: Borland's float-to-text), ffreep, and fptan / fsincos on an argument
 # past 2^63 (nothing pushed, C2 set: the status word after them is compared)

@@ -3,6 +3,15 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **fxam on an empty x87 register says "empty"** (runtime/cpu/fpu.c): C3 C2 C0 = 1 0 1 when the stack top
+  is 0, the record's model of an empty stack (it keeps no tag word). It answered from whatever the register
+  held, so a loop that stores ST(0) until fxam reports empty (Wine's msvcr80 `_CIpow` and the other `_CI*`
+  helpers taking x87 arguments) never ended and wrote on up through memory: in Crysis' dedicated server it
+  overwrote another thread's stack. Self-test: `case_x87_fxam_empty` (8 stores instead of 3 on v0.2.65).
+- No regenerate (the runtime only); a game that ran into this crashed, so no baseline can move.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

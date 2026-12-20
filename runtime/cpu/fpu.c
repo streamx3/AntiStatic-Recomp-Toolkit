@@ -119,10 +119,23 @@ static void setcc(CPU *c, uint16_t sw, uint16_t mask)
     c->fsw = (uint16_t)((c->fsw & ~mask) | (sw & mask));
 }
 
+/* fxam on an empty ST(0) says "empty" (C3=1, C2=0, C0=1; C1 the sign), as the CPU does: code that
+   takes x87 register arguments stores ST(0) until fxam reports empty (Wine's msvcr80 _CIpow & co).
+   It never did here, so that loop never ended and wrote [esp+ecx*8] on up through memory [verified:
+   a program on Wine's msvcr80 overwrote another thread's stack from _CIpow; self-test
+   case_x87_fxam_empty stores 8 values for 3 without this]. The record keeps no tag word, so emptiness
+   comes from the stack top: compiled code uses the x87 registers as a stack that starts empty at top 0
+   (fninit, a new thread), ST(0)..ST(d-1) are valid with d = (8 - ftop) & 7, and ST(0) is empty exactly
+   when ftop is 0. (A full stack of 8 also has top 0 and reads as empty here; ffree is not modelled.) */
 void fpu_xam(CPU *c)
 {
     f80 v = ST(0);
     uint16_t sw;
+    if ((c->ftop & 7) == 0) {
+        sw = (uint16_t)(0x4100 | (__builtin_signbit((long double)v) ? 0x200 : 0));
+        setcc(c, sw, 0x4700);
+        return;
+    }
     __asm__("fxam; fnstsw %0" : "=am"(sw) : "t"(v));
     setcc(c, sw, 0x4700);
 }
