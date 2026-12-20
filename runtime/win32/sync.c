@@ -79,6 +79,7 @@ struct Thread {
     uint32_t start, param, exit_code;
     int finished;
     int suspended;                      /* CREATE_SUSPENDED: waits for ResumeThread before starting */
+    uint32_t (*host_start)(CPU *c, uint32_t param);   /* (a thread the runtime starts: host code, not start) */
 };
 
 static int signalled_locked(uint32_t h, CPU *self)
@@ -509,7 +510,7 @@ static void *thread_main(void *arg)
     fpu_activate(t->cpu);
     dlls_thread_notify(t->cpu, 2);      /* DLL_THREAD_ATTACH (the translated C runtimes' per-thread data) */
     LOG(LOG_THREAD, "thread %d starts at %08x(%08x)", t->cpu->thread_index, t->start, t->param);
-    uint32_t r = guest_call(t->cpu, t->start, 1, t->param);
+    uint32_t r = t->host_start ? t->host_start(t->cpu, t->param) : guest_call(t->cpu, t->start, 1, t->param);
     tls_thread_end(t->cpu);             /* THREAD_DETACH TLS callbacks (tls.c) */
     pthread_mutex_lock(&klock);
     mutexes_abandon_locked(t->cpu);
@@ -527,6 +528,44 @@ static void *thread_main(void *arg)
     pthread_mutex_unlock(&klock);
     LOG(LOG_THREAD, "thread %d returned %u", t->cpu->thread_index, r);
     return NULL;
+}
+
+/* A console control event (CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2): as Windows, a new
+   thread of the program (its CtrlRoutine) runs the handlers (kernel32x.c console_ctrl_dispatch). If none
+   handles it, or for CTRL_CLOSE_EVENT (the process ends after its handlers either way), the default
+   handler: ExitProcess(STATUS_CONTROL_C_EXIT). It is an ordinary thread of the program otherwise: its
+   DLL_THREAD_ATTACH calls, and in --test its turns. */
+static uint32_t ctrl_routine(CPU *c, uint32_t ev)
+{
+    extern int console_ctrl_dispatch(CPU *c, uint32_t ev);
+    int handled = console_ctrl_dispatch(c, ev);
+    LOG(LOG_ALWAYS, "console control event %u %s", ev, handled ? "handled by the program" :
+        "not handled: the default handler, ExitProcess(0xc000013a)");
+    if (!handled || ev == 2)
+        game_exit((int)0xc000013au);
+    return 0;
+}
+void console_ctrl_event(uint32_t ev)
+{
+    Thread *t = calloc(1, sizeof *t);
+    t->cpu = cpu_new(STACK_RESERVE);
+    t->cpu->thread = t;
+    t->host_start = ctrl_routine;
+    t->param = ev;
+    if (deterministic && current_cpu()) {   /* (from a thread of the program: it takes turns, as CreateThread's) */
+        pthread_mutex_lock(&klock);
+        det_me(current_cpu());
+        parts[det_me(t->cpu)].state = P_WANT;
+        pthread_mutex_unlock(&klock);
+    }
+    handle_new(H_THREAD, t);
+    LOG(LOG_THREAD, "console control event %u: thread %d", ev, t->cpu->thread_index);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 8 << 20);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_create(&t->pt, &at, thread_main, t);
+    pthread_attr_destroy(&at);
 }
 
 API(KERNEL32, CreateThread, 6)

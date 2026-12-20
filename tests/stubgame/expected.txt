@@ -45,6 +45,7 @@ getprocaddress_unimported 1
 unimported_call 2
 dialog_result 77
 dialog_seen 1400
+console_ctrl_handlers 111
 window_first_shown_is_main 1
 window_hidden_main_handed_over 1
 window_after_destroy 1

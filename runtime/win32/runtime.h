@@ -169,6 +169,7 @@ void set_last_error(uint32_t e);
 uint32_t get_last_error(void);
 void process_exit(int code) __attribute__((noreturn));
 void game_exit(int code) __attribute__((noreturn));   /* the game quitting: 0 to the launcher in real runs */
+void console_ctrl_event(uint32_t ev);   /* sync.c: CTRL_C 0 / BREAK 1 / CLOSE 2 to the program's handlers (a port's SIGINT) */
 void frame_limit_options(void);     /* main.c: "frame_limit" read again */
 int frame_limit_screen(void);       /* ... its "screen" rate: 3 under the screen's refresh */
 int host_refresh_hz(void);          /* win.c: the screen's refresh rate (60 when unknown) */

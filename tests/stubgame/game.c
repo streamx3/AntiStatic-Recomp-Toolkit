@@ -337,6 +337,26 @@ static void miles_test(void)
     AIL_shutdown();
 }
 
+/* CONSOLE CONTROL EVENTS: the handlers SetConsoleCtrlHandler registered run, last registered first, on a
+   new thread of the program when an event comes (here GenerateConsoleCtrlEvent; in a port, its SIGINT),
+   until one returns TRUE (111: the last one passed it on, the first got CTRL_C_EVENT, on another thread) */
+static volatile LONG ctrl_order, ctrl_event = -1;
+static volatile DWORD ctrl_thread;
+static BOOL WINAPI ctrl_pass(DWORD ev) { (void)ev; if (ctrl_event < 0) ctrl_order = 1; return FALSE; }
+static BOOL WINAPI ctrl_take(DWORD ev) { ctrl_thread = GetCurrentThreadId(); ctrl_event = (LONG)ev; return TRUE; }
+static void console_ctrl_test(void)
+{
+    SetConsoleCtrlHandler(ctrl_take, TRUE);
+    SetConsoleCtrlHandler(ctrl_pass, TRUE);
+    GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+    for (int i = 0; i < 500 && ctrl_event < 0; i++)
+        Sleep(10);
+    SetConsoleCtrlHandler(ctrl_pass, FALSE);
+    SetConsoleCtrlHandler(ctrl_take, FALSE);
+    line("console_ctrl_handlers", (unsigned)ctrl_order * 100u + (ctrl_event == CTRL_C_EVENT) * 10u +
+                                  (ctrl_thread && ctrl_thread != GetCurrentThreadId()));
+}
+
 /* A DLL only the port stands in for (port/ext.c defines it in a file that includes the
    translation's funcs.h, as ports do), and a runtime stand-in the game does not import, found
    by GetProcAddress (the runtime's name table, no export table) */
@@ -503,6 +523,7 @@ void __stdcall start(void)
     sound_test();
     miles_test();
     link_test();
+    console_ctrl_test();
     window_test();
     thread_test();
 
