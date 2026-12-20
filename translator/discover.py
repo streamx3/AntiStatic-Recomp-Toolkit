@@ -173,7 +173,7 @@ class _Asked:
 
 class Discovery:
     def __init__(self, pe, dec, imports_by_iat, noreturn_imports=(), extra_entries=(),
-                 jt_override=None, not_entries=(), forced_noreturn=()):
+                 jt_override=None, not_entries=(), forced_noreturn=(), resume_places=None):
         self.pe, self.dec = pe, dec
         self.iat = imports_by_iat
         self.noreturn_imports = set(noreturn_imports)
@@ -181,6 +181,13 @@ class Discovery:
         self.jt_override = jt_override or {}
         self.not_entries = set(not_entries)
         self.forced_noreturn = set(forced_noreturn)   # functions known never to return
+        # exception registration (handler stub / scope table, pushed or moved as an immediate) ->
+        # the places its catch / __except goes on at (eh.py): code of the function that registers it,
+        # even when no normal path reaches it (a try block that always throws, or calls a function
+        # that never returns). Not walked, such a place was "not translated" and the catch stopped
+        # the program: "resumed function ...: no place ... in it" [verified: a hand-written MSVC-style
+        # C++ throw and catch on Wine's msvcr80, outside the toolkit]
+        self.resume_places = resume_places or {}
         self.noreturn = set(self.forced_noreturn)
         self.table_ends = set()          # first byte after each jump table / index table in code
         self.log = []
@@ -478,6 +485,10 @@ class Discovery:
                                              for k in range(a + 1, i.next - 3)):
                             continue
                         f.code_imms.add(op[1])
+            if self.resume_places and m in ('push', 'mov') and i.ops and i.ops[-1][0] == 'i':
+                # (a place that is a function of its own, an SEH __except block, stays one: no tail here)
+                todo.extend(t for t in sorted(self.resume_places.get(i.ops[-1][1], ()))
+                            if dec.in_text(t) and t != entry and t not in known)
             for s in succ:
                 if s != entry and s in known:
                     if s == nxt:

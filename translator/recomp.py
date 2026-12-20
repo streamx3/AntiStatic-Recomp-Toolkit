@@ -351,7 +351,8 @@ def main():
 
     t0 = time.time()
     disc = Discovery(img, dec, {va: n for va, (d, n) in host.items()}, cfg.NORETURN_IMPORTS,
-                     cfg.EXTRA_ENTRIES, cfg.JUMP_TABLES, cfg.NOT_ENTRIES, forced)
+                     cfg.EXTRA_ENTRIES, cfg.JUMP_TABLES, cfg.NOT_ENTRIES, forced,
+                     resume_places=eh_places)
     funcs = disc.run(sorted(seeds), cands)
     # CODE_SECTION_POINTERS (build config, from nitronic-native): code pointers a code section
     # holds in its own data. Microsoft's runtime DLLs keep read-only data in .text (vtables, the C
@@ -391,7 +392,8 @@ def main():
             cands |= more
             print("code pointers in code sections' data: %d more candidates" % len(more))
             disc = Discovery(img, dec, {va: n for va, (d, n) in host.items()}, cfg.NORETURN_IMPORTS,
-                             cfg.EXTRA_ENTRIES, cfg.JUMP_TABLES, cfg.NOT_ENTRIES, forced)
+                             cfg.EXTRA_ENTRIES, cfg.JUMP_TABLES, cfg.NOT_ENTRIES, forced,
+                             resume_places=eh_places)
             funcs = disc.run(sorted(seeds), cands)
     errs = [(e, a, msg) for e, f in funcs.items() for a, msg in f.errors]
     print('discovery: %d functions, %d instructions, %d errors (%.1fs)' % (

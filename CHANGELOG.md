@@ -3,6 +3,20 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A catch or `__except` continuation that only the handler reaches is translated**
+  (translator/discover.py, recomp.py): eh.py's resume places are walked as code of the function that pushes
+  or moves the registration (the `__ehhandler` stub or the scope table). When the try block always throws
+  (its last call is `_CxxThrowException`, or another function that never returns), no normal path reached
+  the place: the log said "exception handler goes on at X: not translated" and the catch stopped the program
+  with "resumed function ...: no place X in it". A place that is itself a function (an SEH `__except` block)
+  stays one. Stub game: `eh_cxx_always_throws_resumes`, a try block whose last call never returns, its
+  continuation right after that call as MSVC lays it out (on v0.2.65: "call ... to a function that never
+  returns came back").
+- **Regenerate**: a program with such a try block (the log line above names its places); others translate
+  the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

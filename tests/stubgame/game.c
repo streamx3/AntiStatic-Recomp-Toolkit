@@ -236,6 +236,32 @@ __asm__(".intel_syntax noprefix\n"
         ".text\n.att_syntax\n"
         ".section .drectve\n.ascii \" -export:eh_cxx_handler -export:eh_throw1\"\n.text\n");
 
+/* eh_cxx_always: the same try block, but its last call never returns as discovery sees it (eh_throw_noret
+   has no way out), and the place the catch goes on at follows that call, as MSVC lays it out: no normal
+   path reaches it, so discovery has to walk it as eh_cxx_always's code from eh.py's resume places. */
+unsigned __cdecl eh_cxx_always(void);
+__asm__(".intel_syntax noprefix\n"
+        ".text\n"
+        ".globl _eh_cxx_always\n_eh_cxx_always:\n"
+        "  push ebp\n  mov ebp, esp\n  push -1\n  .byte 0x68\n  .long _eh_cxxa_stub\n"
+        "  mov eax, dword ptr fs:[0]\n  push eax\n  sub esp, 0xc\n  push ebx\n  push esi\n"
+        "  mov dword ptr [ebp-0x10], esp\n  lea eax, [ebp-0xc]\n  mov dword ptr fs:[0], eax\n"
+        "  mov dword ptr [ebp-4], 0\n  mov dword ptr [ebp-0x14], 0x91\n"
+        "  push 0xe06d7363\n  call _eh_throw_noret\n"
+        "_eh_cxxa_cont:\n"
+        "  mov dword ptr [ebp-4], -1\n  mov eax, dword ptr [ebp-0x14]\n  add eax, 0x4000\n"
+        "  mov ecx, dword ptr [ebp-0xc]\n  mov dword ptr fs:[0], ecx\n"
+        "  lea esp, [ebp-0x20]\n  pop esi\n  pop ebx\n  mov esp, ebp\n  pop ebp\n  ret\n"
+        "_eh_cxxa_catch:\n  mov eax, offset _eh_cxxa_cont\n  ret\n  int3\n  int3\n"
+        "_eh_cxxa_stub:\n  mov eax, offset _eh_cxxa_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
+        "_eh_throw_noret:\n  push dword ptr [esp+4]\n  call _eh_throw1\n1:\n  jmp 1b\n"
+        ".section .rdata,\"dr\"\n  .p2align 2\n"
+        "_eh_cxxa_funcinfo:\n  .long 0x19930522, 1, _eh_cxxa_unwind, 1, _eh_cxxa_tryblocks, 0, 0, 0, 0\n"
+        "_eh_cxxa_unwind:\n  .long -1, 0\n"
+        "_eh_cxxa_tryblocks:\n  .long 0, 0, 1, 1, _eh_cxxa_handlers\n"
+        "_eh_cxxa_handlers:\n  .long 0, 0, 0, _eh_cxxa_catch\n"
+        ".text\n.att_syntax\n");
+
 /* DIRECTSOUND, the way games use it: a buffer filled by Lock, played looping, its play position
    read back while time passes (the game's clock), stopped, played once to its end, faster.
    The checks are on what a game relies on: positions advance at the buffer's own rate, the
@@ -499,6 +525,7 @@ void __stdcall start(void)
     line("eh_cxx_catch_resumes", eh_cxx());
     line("eh_seh4_except_resumes", eh_seh4());
     line("eh_cxx3_catch_resumes", eh_cxx3());
+    line("eh_cxx_always_throws_resumes", eh_cxx_always());
     line("eh_after_throw", eh_after_throw);
     sound_test();
     miles_test();
