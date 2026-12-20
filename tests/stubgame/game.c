@@ -459,6 +459,17 @@ void __stdcall start(void)
 
     unsigned char *v = VirtualAlloc(NULL, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     line("virtualalloc_zeroed", v && v[0] == 0 && v[(1 << 20) - 1] == 0);
+    /* kernel32's own version resource (FindResource on its handle), the Windows the runtime says it is */
+    HMODULE k32 = GetModuleHandleA("kernel32.dll");
+    HRSRC vr = FindResourceA(k32, MAKEINTRESOURCEA(1), RT_VERSION);
+    const DWORD *vi = vr ? (const DWORD *)LockResource(LoadResource(k32, vr)) : NULL;
+    put("kernel32_version ");
+    if (vi && vi[10] == 0xfeef04bdu) {          /* VS_FIXEDFILEINFO at 0x28: its file version */
+        put_u(HIWORD(vi[12])); put("."); put_u(LOWORD(vi[12])); put(".");
+        put_u(HIWORD(vi[13])); put("."); put_u(LOWORD(vi[13]));
+    } else
+        put("none");
+    put("\n");
     VirtualFree(v, 0, MEM_RELEASE);
 
     done = CreateEventA(NULL, TRUE, FALSE, NULL);

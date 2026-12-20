@@ -3,6 +3,15 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **The kernel32 stand-in has a version resource** (runtime/win32/kernel32.c, res.c): RT_VERSION #1 in its
+  header page, Windows XP SP3's kernel32 5.1.2600.5512, the Windows the runtime says it is everywhere else;
+  FindResource / LoadResource accept the stand-in's handle. Programs read it for the real Windows version
+  where GetVersionEx may be shimmed: Crysis' launcher printed no "Windows build" line, and prints 5.1.2600 now.
+  Stub game: `kernel32_version` (none on v0.2.65).
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

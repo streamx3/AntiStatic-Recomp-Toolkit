@@ -74,10 +74,19 @@ int resource_find(uint32_t type, uint32_t name, uint32_t *data, uint32_t *size)
 
 static uint32_t res_module(uint32_t h) { return h ? h : image_base; }
 
+/* a translated module, or the kernel32 stand-in (its version resource: kernel32.c stand_in_version) */
+#define K32_STAND_IN 0x7c800000u         /* (kernel32.c: the stand-in DLLs' handles) */
+static uint32_t res_base_of(uint32_t a)
+{
+    const ModuleEntry *m = module_at(a);
+    if (m) return m->base;
+    return a >= K32_STAND_IN && a < K32_STAND_IN + 0x1000 ? K32_STAND_IN : 0;
+}
+
 static uint32_t find_res(uint32_t mod, uint32_t name, uint32_t type, int lang)
 {
     mod = res_module(mod);
-    uint32_t r = module_at(mod) ? resource_entry(mod, type, name, lang) : 0;
+    uint32_t r = res_base_of(mod) ? resource_entry(mod, type, name, lang) : 0;
     char nb[256];
     LOG(LOG_API, "FindResource(%x, %s%x, type %x) -> %x", mod,
         name < 0x10000 ? "#" : want_wide ? gwstr(name, nb, sizeof nb) : gptr(name), name < 0x10000 ? name : 0, type, r);
@@ -98,8 +107,8 @@ API(KERNEL32, FindResourceExA, 4) { return find_res(ARG(0), ARG(2), ARG(1), (int
 API(KERNEL32, LoadResource, 2)
 {
     uint32_t de = ARG(1);
-    const ModuleEntry *m = module_at(de);
-    return de && m ? m->base + R32(de) : 0;
+    uint32_t base = de ? res_base_of(de) : 0;
+    return base ? base + R32(de) : 0;
 }
 
 API(KERNEL32, LockResource, 1) { return ARG(0); }

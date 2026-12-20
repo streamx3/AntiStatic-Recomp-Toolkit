@@ -4,6 +4,7 @@ module_is_image 1
 heap_sum 1571328
 heap_free 1
 virtualalloc_zeroed 1
+kernel32_version 5.1.2600.5512
 event_wait 0
 thread_exit_code 7
 counter 1005

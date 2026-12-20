@@ -108,6 +108,38 @@ static const struct { const char *name; uint32_t base; } sysdlls[] = {
 /* each stand-in DLL's handle points at a minimal PE header (no sections, no exports): code that
    reads a module's headers through its handle finds a valid, empty image */
 #include <sys/mman.h>
+/* kernel32's version resource (RT_VERSION #1, VS_FIXEDFILEINFO only): the Windows the runtime says it
+   is everywhere else, XP SP3 (GetVersion/GetVersionEx 5.1.2600 "Service Pack 3", the stand-in headers'
+   OS version 5.1, C:\WINDOWS, Documents and Settings): XP SP3's kernel32.dll is 5.1.2600.5512.
+   Programs read it for the real version where GetVersionEx may be shimmed (a game's launcher prints its
+   "Windows build" line from it, and printed none [verified: stub game kernel32_version; that launcher's
+   line reads 5.1.2600 with this]). In the header page: directory tree at rva 0x200, data at 0x280. */
+#define K32_VER_MS ((5u << 16) | 1u)
+#define K32_VER_LS ((2600u << 16) | 5512u)
+static void stand_in_version(uint32_t b, uint32_t o)
+{
+    uint32_t r = b + 0x200;
+    /* type RT_VERSION (16) -> name 1 -> language 0x409 -> data entry */
+    W16(r + 14, 1); W32(r + 16, 16);    W32(r + 20, 0x80000000u | 0x18);
+    W16(r + 0x18 + 14, 1); W32(r + 0x18 + 16, 1); W32(r + 0x18 + 20, 0x80000000u | 0x30);
+    W16(r + 0x30 + 14, 1); W32(r + 0x30 + 16, 0x409); W32(r + 0x30 + 20, 0x48);
+    W32(r + 0x48, 0x280);               /* OffsetToData (rva) */
+    W32(r + 0x48 + 4, 0x5c);            /* Size */
+    uint32_t v = b + 0x280;
+    W16(v, 0x5c); W16(v + 2, 0x34); W16(v + 4, 0);   /* wLength, wValueLength, wType (binary) */
+    const char *key = "VS_VERSION_INFO";
+    for (int i = 0; i <= 15; i++)
+        W16(v + 6 + 2 * i, (uint16_t)(i < 15 ? key[i] : 0));
+    uint32_t f = v + 0x28;              /* VS_FIXEDFILEINFO (32-bit aligned) */
+    W32(f, 0xfeef04bdu); W32(f + 4, 0x00010000u);
+    W32(f + 8, K32_VER_MS); W32(f + 12, K32_VER_LS);    /* file version */
+    W32(f + 16, K32_VER_MS); W32(f + 20, K32_VER_LS);   /* product version */
+    W32(f + 24, 0x3f); W32(f + 28, 0);
+    W32(f + 32, 0x40004u);              /* VOS_NT_WINDOWS32 */
+    W32(f + 36, 2);                     /* VFT_DLL */
+    W32(o + 96 + 8 * 2, 0x200);         /* the resource directory */
+    W32(o + 96 + 8 * 2 + 4, 0xdc);
+}
 static void stand_in_header(const char *name, uint32_t b)
 {
     {
@@ -133,6 +165,8 @@ static void stand_in_header(const char *name, uint32_t b)
         W32(o + 60, 0x400);
         W16(o + 68, 2);
         W32(o + 92, 16);                /* NumberOfRvaAndSizes: all empty */
+        if (!strcmp(name, "kernel32"))
+            stand_in_version(b, o);
     }
 }
 
