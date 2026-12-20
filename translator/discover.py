@@ -216,12 +216,65 @@ class Discovery:
             return None
         return None, mask + 1, targets, 'copy run'
 
-    def jump_table(self, f, i, body_ends):
-        """jmp dword ptr [idx*4 + table]: returns (table, count, targets, how) or None."""
+    def reg_jump_table(self, f, i, body_ends):
+        """`jmp reg` that is a switch: JUMP_TABLES names it, or the instruction before it is
+        `mov reg, [idx*4 + table]` (the table form, bound found as for `jmp [idx*4 + table]`) or
+        `lea reg, [idx*s + base]` (a jump ladder: slots of s, 2s or 4s bytes, each instructions
+        ending in a jmp or ret, padded to the slot with nops). It was an indirect tail call, fatal
+        when the target is not a function [verified: Intel's ijl15.dll has four (a 257-entry
+        table, a 14-slot ladder): it needed 18 EXTRA_ENTRIES, and translates with none with this].
+        Returns (table, count, targets, how) or None."""
         if i.addr in self.jt_override:
             table, count = self.jt_override[i.addr]
             return table, count, self._read_table(table, count), 'config'
-        op = i.ops[0]
+        r = i.ops[0][1]
+        p = self._prev(body_ends, i.addr)
+        if p is None or p.mn not in ('mov', 'lea') or len(p.ops) != 2 or p.ops[0][0] != 'r' \
+                or p.ops[0][1] != r or p.ops[1][0] != 'm':
+            return None
+        op = p.ops[1]
+        if p.mn == 'mov':
+            return self.jump_table(f, p, body_ends, op=op)
+        if op[3] is not None or op[4] is None or op[5] not in (4, 8):
+            return None
+        base = op[6]
+        # the slot size is the scale, or a multiple of it when the index was scaled before the lea
+        # (`add eax, eax; lea edx, [base + eax*8]`: 16-byte slots, where an 8-byte step reads one slot
+        # and stops at the padding): the step whose slots cover the most bytes (ties: the smaller)
+        # [verified: self-test case_ladder16 read one slot of four with the scale as the step]
+        best, span = None, 0
+        for step in (op[5], 2 * op[5], 4 * op[5]):
+            targets = []
+            while len(targets) < 256:
+                t = base + step * len(targets)
+                x, ok = t, False
+                while x < t + step:
+                    j = self.dec.at(x)
+                    if j is None:
+                        break
+                    x = j.next
+                    if j.mn in ('jmp', 'ret'):
+                        # the rest of the slot is padding
+                        while x < t + step and self.pe.u8(x) == 0x90:
+                            x += 1
+                        ok = x == t + step
+                        break
+                if not ok:
+                    break
+                targets.append(t)
+            if step * len(targets) > span:
+                best, span = targets, step * len(targets)
+        if not best:
+            return None
+        return None, len(best), best, 'jump ladder'
+
+    def jump_table(self, f, i, body_ends, op=None):
+        """jmp dword ptr [idx*4 + table]: returns (table, count, targets, how) or None. With op: i
+        is `mov reg, op` before a `jmp reg`, and the bound is looked for before i."""
+        if op is None and i.addr in self.jt_override:
+            table, count = self.jt_override[i.addr]
+            return table, count, self._read_table(table, count), 'config'
+        op = op or i.ops[0]
         if op[0] != 'm' or op[3] is not None or op[4] is None or op[5] != 4:
             return None
         idx, table = op[4], op[6]
@@ -410,10 +463,12 @@ class Discovery:
                     f.import_tails[a] = op[6]
                 else:
                     jt = self.jump_table(f, i, body_ends) if op[0] == 'm' else \
-                        self.copy_run_jump(f, i, body_ends) if op[0] == 'r' else None
-                    if jt and jt[3] != 'config' and all(t in known and t != entry for t in jt[2]):
+                        (self.reg_jump_table(f, i, body_ends) or self.copy_run_jump(f, i, body_ends)) \
+                        if op[0] == 'r' else None
+                    if jt and jt[3] != 'config' and op[0] == 'm' and all(t in known and t != entry for t in jt[2]):
                         # a table of functions (also called through elsewhere): a tail call. A table
-                        # the build lists in JUMP_TABLES stays a bounded switch of tail calls.
+                        # the build lists in JUMP_TABLES stays a bounded switch of tail calls, and so
+                        # does a register jump's (its cases are tail calls).
                         f.indirect_jumps.add(a)
                         jt = None
                     elif jt:

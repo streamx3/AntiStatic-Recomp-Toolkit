@@ -1547,7 +1547,14 @@ class FuncGen:
                     E('case %s: { %s }' % (hx(t), self.tail(t)))
                 else:
                     E('case %s: %s' % (hx(t), self.goto(t)))
-            E('default: SAVE(); bad_jump(c, %s, %s); return;' % (hx(a), self.rd(op)))
+            if op[0] == 'r':
+                # a register jump's switch (cases keyed by the target): any other value, from a second
+                # path into the jump or a table the program changed, goes on as the indirect tail call
+                # it was before it was read as a switch [verified: self-test case_regjmp_merge2 and
+                # case_regjmp_patched_table stop with bad_jump without this]
+                E('default: { uint32_t t = %s; SAVE(); ijump(c, t); return; }' % self.rd(op))
+            else:
+                E('default: SAVE(); bad_jump(c, %s, %s); return;' % (hx(a), self.rd(op)))
             E('}')
             return True
         if a in self.prog.nonlocal_jumps:

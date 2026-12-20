@@ -404,6 +404,179 @@ case_switch:
 switch_table:
         .long 2b, 3b, 4b, 5b, 2b, 3b, 4b, 5b
         .p2align 4
+# a switch through a register, `mov reg, [table + idx*4]; jmp reg` after its bound check (as in Intel's
+# ijl15.dll), and a jump ladder, `lea reg, [base + idx*8]; jmp reg` into 8-byte slots of `jmp rel32`
+# and nop padding: discovery reads both as switches (not indirect tail calls into non-functions)
+case_switch_reg:
+        and eax, 7
+        cmp eax, 5
+        ja 6f
+        mov edx, [switch_table_reg + eax * 4]
+        jmp edx
+2:      mov ecx, 20
+        ret
+3:      mov ecx, 21
+        ret
+4:      mov ecx, 22
+        ret
+6:      mov ecx, 23
+        ret
+        .p2align 2
+switch_table_reg:
+        .long 2b, 3b, 4b, 4b, 3b, 2b
+        .p2align 4
+case_jump_ladder:
+        and eax, 3
+        lea edx, [ladder + eax * 8]
+        jmp edx
+ladder: .byte 0xe9
+        .long 2f - (. + 4)
+        nop; nop; nop
+        .byte 0xe9
+        .long 3f - (. + 4)
+        nop; nop; nop
+        .byte 0xe9
+        .long 4f - (. + 4)
+        nop; nop; nop
+        .byte 0xe9
+        .long 5f - (. + 4)
+        nop; nop; nop
+2:      mov ecx, 30
+        ret
+3:      mov ecx, 31
+        ret
+4:      mov ecx, 32
+        ret
+5:      mov ecx, 33
+        ret
+# the default is the fall-through and the table block is reached by `jbe` (the bound walk follows the
+# branch back)
+case_switch_reg_default_rev:
+        and eax, 7
+        cmp eax, 3
+        jbe 5f
+        mov ecx, 99
+        ret
+5:      mov edx, [sw_rev_tab + eax * 4]
+        jmp edx
+1:      mov ecx, 1
+        ret
+2:      mov ecx, 2
+        ret
+3:      mov ecx, 3
+        ret
+        .p2align 2
+sw_rev_tab: .long 1b, 2b, 3b, 2b
+# MSVC's two-level switch through a register: a byte index table, then the dword table
+case_switch_reg_byte_table:
+        and eax, 7
+        cmp eax, 6
+        ja 9f
+        movzx eax, byte ptr [sw_bt_idx + eax]
+        mov edx, [sw_bt_tab + eax * 4]
+        jmp edx
+1:      mov ecx, 11
+        ret
+2:      mov ecx, 12
+        ret
+9:      mov ecx, 19
+        ret
+        .p2align 2
+sw_bt_tab: .long 1b, 2b, 9b
+sw_bt_idx: .byte 0, 1, 1, 2, 0, 2, 1, 0
+        .p2align 2
+# a jump ladder of 16-byte slots addressed as idx*2*8 (the scale is not the slot size)
+case_ladder16:
+        and eax, 3
+        add eax, eax
+        lea edx, [ladder16 + eax * 8]
+        jmp edx
+        .p2align 4
+ladder16:
+        .byte 0xe9
+        .long 1f - (. + 4)
+        .fill 11, 1, 0x90
+        .byte 0xe9
+        .long 2f - (. + 4)
+        .fill 11, 1, 0x90
+        .byte 0xe9
+        .long 3f - (. + 4)
+        .fill 11, 1, 0x90
+        .byte 0xe9
+        .long 4f - (. + 4)
+        .fill 11, 1, 0x90
+1:      mov ecx, 41
+        ret
+2:      mov ecx, 42
+        ret
+3:      mov ecx, 43
+        ret
+4:      mov ecx, 44
+        ret
+# an 8-byte ladder whose slots are a short jmp, a `mov; ret`, and a `mov; jmp short` with padding
+case_ladder_mixed:
+        and eax, 3
+        cmp eax, 2
+        jbe 7f
+        xor eax, eax
+7:      lea edx, [ladder_mx + eax * 8]
+        jmp edx
+ladder_mx:
+        jmp short 1f
+        .fill 6, 1, 0x90
+        mov ecx, 0x61
+        ret
+        .fill 2, 1, 0x90
+        mov ecx, 0x62
+        jmp short 1f
+        .fill 1, 1, 0x90
+1:      add ecx, 0x100
+        ret
+# a register jump that is not only a switch: a second path jumps to it with a function pointer, the
+# table path decoded second (merge) or first (merge2: read as a switch, the pointer goes to its default)
+case_regjmp_merge:
+        test ebx, 1
+        jz 1f
+        mov edx, offset helper_rj_f3
+        jmp 2f
+1:      and eax, 1
+        mov edx, [rj_merge_tab + eax * 4]
+2:      jmp edx
+        .p2align 2
+rj_merge_tab: .long helper_rj_f0, helper_rj_f1
+case_regjmp_merge2:
+        test ebx, 1
+        jnz 1f
+        and eax, 1
+        mov edx, [rj_merge_tab + eax * 4]
+2:      jmp edx
+1:      mov edx, offset helper_rj_f3
+        jmp 2b
+# a function-pointer table the program changes before it dispatches through it (CPU dispatch)
+case_regjmp_patched_table:
+        mov dword ptr [rj_patch_tab + 4], offset helper_rj_f3
+        and eax, 1
+        mov edx, [rj_patch_tab + eax * 4]
+        jmp edx
+        .p2align 2
+rj_patch_tab: .long helper_rj_f0, helper_rj_f1
+# a virtual call's tail jump: stays an indirect tail call
+case_regjmp_vcall:
+        mov ecx, offset rj_vtab
+        mov edx, [ecx + 4]
+        jmp edx
+        .p2align 2
+rj_vtab: .long helper_rj_f0, helper_rj_f1
+helper_rj_f0:
+        mov ecx, 0x70
+        ret
+helper_rj_f1:
+        mov ecx, 0x71
+        ret
+helper_rj_f3:
+        mov ecx, 0x73
+        ret
+        .p2align 4
 case_loop:
         mov ecx, eax
         and ecx, 15

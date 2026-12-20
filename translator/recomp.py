@@ -439,6 +439,36 @@ def main():
     prog.nonlocal_jumps |= fj
     if fj:
         print('frame-switching jumps (continuations): %s' % ' '.join('%08x' % a for a in sorted(fj)))
+    # `jmp reg` that is no switch discovery could read and no nonlocal jump: at run time an
+    # indirect tail call, fatal if the target is not a function (JUMP_TABLES / EXTRA_ENTRIES)
+    rj = sorted((a, e) for e, f in funcs.items() for a in f.indirect_jumps
+                if f.insns[a].ops[0][0] == 'r' and a not in prog.nonlocal_jumps)
+    nptr = 0
+    for a, e in rj:
+        # what set the register (the nearest write before the jump in the body): a pointer loaded
+        # from [reg + disp] is MSVC's virtual or function-pointer tail call, which works when the
+        # pointer is a function's; anything else is worth reading (a switch of another shape?)
+        f, r = funcs[e], funcs[e].insns[a].ops[0][1]
+        src = None
+        for b in sorted((b for b in f.insns if a - 64 <= b < a), reverse=True)[:12]:
+            j = f.insns[b]
+            if j.ops and j.ops[0] == ('r', r, 4) and j.mn not in ('cmp', 'test', 'push'):
+                src = j
+                break
+        ptr = src is not None and src.mn == 'mov' and src.ops[1][0] == 'm' and src.ops[1][4] is None \
+            and src.ops[1][3] is not None
+        nptr += ptr
+        if ptr:
+            how = ' (target loaded by `%s`: virtual / function-pointer call)' % src.text
+        elif src:
+            how = ' (register set by `%s`)' % src.text
+        else:
+            how = ' (register set by no instruction just before it: a call result or a value from further up)'
+        print('warning: register jump at %08x (function %08x, %s) not resolved: an indirect tail call%s'
+              % (a, e, f.insns[a].text, how))
+    if rj:
+        print('register jumps not resolved: %d, %d of them through a pointer loaded from memory'
+              % (len(rj), nptr))
     if prog.setjmp_places:
         print('setjmp: %d calls in %d functions; %d translated longjmp jumps' % (
             sum(len(v) for v in prog.setjmp_places.values()), len(prog.setjmp_places), len(lj_jumps)))

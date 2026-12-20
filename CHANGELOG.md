@@ -3,6 +3,23 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **Switches through a register** (translator/discover.py, codegen.py, recomp.py): `mov reg, [table + idx*4];
+  jmp reg` is read as a switch with the bound walk of `jmp [table + idx*4]`, and `lea reg, [base + idx*s];
+  jmp reg` as a jump ladder (slots of s, 2s or 4s bytes, each ending in a jmp or ret, nop-padded); `JUMP_TABLES`
+  is honoured for `jmp reg` too. They were indirect tail calls, fatal when the target is not a function:
+  Intel's ijl15.dll (four of them) needed 18 `EXTRA_ENTRIES`, and translates with none now. Such a switch's
+  cases are keyed by the target, and any other value (a second path into the jump, a table the program
+  changed) goes on as the indirect tail call it was (also for AMD's copy run, whose default was `bad_jump`).
+  Every other `jmp reg` that is no nonlocal jump now prints `warning: register jump at ... not resolved`
+  with what set the register, and a count line (a large MSVC game: about 1,000, nearly all virtual tail
+  calls). Self-test: `case_switch_reg`, `case_jump_ladder`, `case_switch_reg_default_rev`,
+  `case_switch_reg_byte_table`, `case_ladder16`, `case_ladder_mixed` (all fail on v0.2.65), and
+  `case_regjmp_merge`, `_merge2`, `_patched_table`, `_vcall` (indirect tail calls that must keep working).
+- **Regenerate**: a program with a register-jump switch or ladder (functions that started at its case labels
+  are gone); others translate the same, but for the new log lines.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
