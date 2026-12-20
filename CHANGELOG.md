@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **GetFileVersionInfo(Size)A read the version block of any translated module** (runtime/win32/res.c), by
+  its file name: its RT_VERSION resource from the mapped image. Only `Game.exe` (the program) had one, so a
+  game reading its engine DLL's version, or its program under another name, got nothing: Crysis' CrySystem
+  logged `Build(0)` and `FileVersion: 0.0.0.0`, and its real numbers now. Other files still have none.
+  Checked in that game and with a hand-written guest outside the toolkit (no stub-game check: the stub game
+  has no resources and its build no resource compiler).
+- No regenerate (the runtime only). A game that reads such a block now sees its version (log lines, and
+  whatever it does with the number).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

@@ -143,14 +143,32 @@ API(USER32, LoadStringW, 4)
 }
 
 /* ------------------------------------------------------------------ VERSION.dll
-   Only Game.exe's own version block is available (the game reads its version number). */
+   The version block of Game.exe (the program) or of any translated module, by file name (a game
+   reads its own version number, or its engine DLL's). Other files have none. */
 static int version_block(const char *path, uint32_t *data, uint32_t *size)
 {
     const char *base = strrchr(path, '\\');
     base = base ? base + 1 : path;
-    if (strcasecmp(base, "Game.exe") && strcasecmp(base, "Game.exe\""))
+    if (!strcasecmp(base, "Game.exe") || !strcasecmp(base, "Game.exe\""))
+        return resource_find(16, 1, data, size);
+    /* any translated module by its file name: its RT_VERSION resource 1 from the mapped image, which
+       is what GetFileVersionInfo reads from the file (every module is mapped at start, a LoadLibrary
+       one too). Only Game.exe's was found, so a game reading its DLL's or its program's block under
+       another name got none [verified: a game's engine DLL logged Build(0) and FileVersion 0.0.0.0,
+       and the right numbers with this] */
+    char b[260];
+    snprintf(b, sizeof b, "%s", base);
+    size_t k = strlen(b);
+    if (k && b[k - 1] == '"') b[k - 1] = 0;
+    const ModuleEntry *m = module_by_name(b);
+    if (!m)
         return 0;
-    return resource_find(16, 1, data, size);
+    uint32_t de = resource_entry(m->base, 16, 1, -1);
+    if (!de)
+        return 0;
+    *data = m->base + R32(de);
+    *size = R32(de + 4);
+    return 1;
 }
 
 API(VERSION, GetFileVersionInfoSizeA, 2)
