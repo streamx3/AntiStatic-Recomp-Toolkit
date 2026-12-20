@@ -55,6 +55,10 @@ dup_is_new_handle 1
 dup_main_not_signalled 1
 mutex_abandoned 128
 pseudo_close_ok 1
+dll_tls_main 22136
+dll_tls_main_again 22137
+dll_tls_new_thread 22136
+dll_tls_dllmain_and_early_detach 22136
 cd_drive_type 5
 cd_label STUBCD
 cd_file on the disc

@@ -8,7 +8,8 @@
    TLS callbacks (void __stdcall cb(base, reason, 0)) run as Windows runs them: a DLL's before its
    DllMain (PROCESS_ATTACH), the program's after every DLL started and before its entry point,
    and every module's on each thread's start (THREAD_ATTACH, before DllMain's) and end
-   (THREAD_DETACH). As on XP, a DLL loaded later (LoadLibrary) gets no static TLS: logged.
+   (THREAD_DETACH). A DLL loaded later (LoadLibrary) gets its static TLS too, as on Windows Vista
+   and later (XP gave none): its index and blocks are set up with the others at start.
 
    (recomp-kit's runtime/loader.cpp and SwARc's process.cpp do the same; written for this runtime.) */
 #include <string.h>
@@ -41,10 +42,17 @@ void tls_setup(void)
         uint32_t d = tls_dir(m);
         if (!d)
             continue;
-        if (m->is_dll && !m->at_start) {
-            LOG(LOG_ALWAYS, "%s has static TLS but is loaded later: none given (as Windows XP)", m->name);
-            continue;
-        }
+        if (m->is_dll && !m->at_start)
+            /* (Windows Vista and later give a LoadLibrary'd DLL its block in every thread at load;
+               here every module is mapped and relocated at start, so its index and every thread's
+               copy of its template exist from the first thread on: the same blocks, made earlier.
+               Its callbacks still wait for LoadLibrary: module_attach, and tls_thread_end checks
+               module_started. Without the blocks such a DLL read its TLS through a null slot and
+               crashed in DllMain [verified: a hand-made DLL with static TLS loaded by LoadLibrary,
+               outside the toolkit]. Its index is taken even if it is never loaded, and FreeLibrary
+               keeps the blocks.) */
+            LOG(LOG_ALWAYS, "%s has static TLS and is loaded later (LoadLibrary): given from the start, "
+                "as Windows Vista and later give it at load", m->name);
         if (tls_count == TLS_MAX)
             fatal("more than %d modules with static TLS", TLS_MAX);
         TlsModule *t = &tls_mods[tls_count];
@@ -112,6 +120,7 @@ void tls_thread_end(CPU *c)
     if (!tls_has_callbacks)
         return;
     for (int i = 1; i < module_count; i++)
-        tls_callbacks(c, &module_table[i], 3);
+        if (module_started(&module_table[i]))   /* (not a LoadLibrary'd DLL before it is loaded) */
+            tls_callbacks(c, &module_table[i], 3);
     tls_callbacks(c, &module_table[0], 3);
 }

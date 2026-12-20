@@ -31,6 +31,10 @@ printf 'LIBRARY stubext.dll\nEXPORTS\nStubExtValue@0\n' > $B/stubext.def   # (on
 ${DLLTOOL:-$ZIG dlltool} -m i386 -k -d $B/stubext.def -l $B/libstubext_stub.a
 $CC_WIN -nostdlib -Wl,--entry=start -Wl,--subsystem,windows -o $B/game/stub.exe $B/game.o -lkernel32 -ladvapi32 -luser32 $B/libmsvcrt_stub.a $B/libdsound_stub.a $B/libmss32_stub.a $B/libstubext_stub.a
 sha=$(sha256sum $B/game/stub.exe | cut -d' ' -f1)
+# its DLL with static TLS, which it loads itself (tlsdll.c)
+$CC_WIN -O1 -fno-stack-protector -c tests/stubgame/tlsdll.c -o $B/tlsdll.o
+$CC_WIN -nostdlib -shared -Wl,--entry=_DllMain@12 -o $B/game/stubtls.dll $B/tlsdll.o -lkernel32
+dllsha=$(sha256sum $B/game/stubtls.dll | cut -d' ' -f1)
 # from the export table: the rewrite test's two functions (port/rewrite.c), the game's own setjmp pair
 $PY - $B/game/stub.exe $B <<'PY'
 import sys
@@ -62,7 +66,7 @@ open(sys.argv[2] + '/setjmp_cfg.py', 'w').write('SETJMP = [0x%x]\nLONGJMP = [0x%
 PY
 cat > $B/stub_cfg.py <<CFG
 NAME = 'stub-game'
-MODULES = [dict(file='stub.exe', sha256='$sha')]
+MODULES = [dict(file='stub.exe', sha256='$sha'), dict(file='stubtls.dll', sha256='$dllsha', load='lib')]
 EXTRA_ENTRIES = []
 NOT_ENTRIES = []
 JUMP_TABLES = {}

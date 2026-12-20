@@ -3,6 +3,19 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A DLL loaded with LoadLibrary gets its static TLS** (runtime/win32/tls.c), as on Windows Vista and
+  later: its index is written and every thread gets a copy of its template, set up at start with the others
+  (every module is mapped then); its TLS callbacks still wait for its PROCESS_ATTACH, and a thread that ends
+  before the DLL is loaded runs none of its THREAD_DETACH callbacks. As on XP it got none (logged), so code
+  reading its `__declspec(thread)` data went through a null slot: Crysis' CrySystem.dll (an 8-byte template,
+  loaded with LoadLibrary) would crash. Limits: the index is taken even if the DLL is never loaded (16
+  modules at most), and FreeLibrary keeps the blocks. Stub game: it now has a DLL with static TLS
+  (tests/stubgame/tlsdll.c, `load='lib'`), loaded after its worker threads ended: `dll_tls_*` (on v0.2.65
+  the DLL reads the program's TLS block; without the started check a THREAD_DETACH callback comes first).
+- No regenerate (the runtime only). A port that relied on XP's "no TLS" for such a DLL now gets the blocks.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
