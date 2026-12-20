@@ -1026,6 +1026,24 @@ void runtime_setup(void)
    first) before its entry point, and for the others when the program loads them (LoadLibrary);
    THREAD_ATTACH / THREAD_DETACH to every started DLL as threads come and go. */
 static unsigned char module_attached[64];
+static unsigned char module_no_thread_calls[64];   /* DisableThreadLibraryCalls */
+
+/* DisableThreadLibraryCalls(module): no more DLL_THREAD_ATTACH/DETACH calls of its DllMain (its TLS
+   callbacks still run). 0 if `base` is no translated DLL, or if the DLL has static thread-local
+   storage, which Windows refuses ("This function fails if the DLL specified by hModule has active
+   static thread local storage"), so such a DLL keeps its DllMain thread calls. */
+int module_disable_thread_calls(uint32_t base)
+{
+    extern int tls_module_has(const ModuleEntry *m);
+    for (int i = 1; i < module_count && i < 64; i++)
+        if (module_table[i].is_dll && module_table[i].base == base) {
+            if (tls_module_has(&module_table[i]))
+                return 0;
+            module_no_thread_calls[i] = 1;
+            return 1;
+        }
+    return 0;
+}
 
 int module_started(const ModuleEntry *m)
 {
@@ -1063,7 +1081,7 @@ void dlls_thread_notify(CPU *c, int reason)
     for (int i = 1; i < module_count && i < 64; i++)
         if (module_attached[i]) {
             tls_callbacks(c, &module_table[i], (uint32_t)reason);
-            if (module_table[i].entry)
+            if (module_table[i].entry && !module_no_thread_calls[i])
                 guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
         }
     tls_callbacks(c, &module_table[0], (uint32_t)reason);

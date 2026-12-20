@@ -35,6 +35,10 @@ sha=$(sha256sum $B/game/stub.exe | cut -d' ' -f1)
 $CC_WIN -O1 -fno-stack-protector -c tests/stubgame/tlsdll.c -o $B/tlsdll.o
 $CC_WIN -nostdlib -shared -Wl,--entry=_DllMain@12 -o $B/game/stubtls.dll $B/tlsdll.o -lkernel32
 dllsha=$(sha256sum $B/game/stubtls.dll | cut -d' ' -f1)
+# and one without static TLS (plaindll.c)
+$CC_WIN -O1 -fno-stack-protector -c tests/stubgame/plaindll.c -o $B/plaindll.o
+$CC_WIN -nostdlib -shared -Wl,--entry=_DllMain@12 -o $B/game/stubplain.dll $B/plaindll.o -lkernel32
+plainsha=$(sha256sum $B/game/stubplain.dll | cut -d' ' -f1)
 # from the export table: the rewrite test's two functions (port/rewrite.c), the game's own setjmp pair
 $PY - $B/game/stub.exe $B <<'PY'
 import sys
@@ -66,7 +70,8 @@ open(sys.argv[2] + '/setjmp_cfg.py', 'w').write('SETJMP = [0x%x]\nLONGJMP = [0x%
 PY
 cat > $B/stub_cfg.py <<CFG
 NAME = 'stub-game'
-MODULES = [dict(file='stub.exe', sha256='$sha'), dict(file='stubtls.dll', sha256='$dllsha', load='lib')]
+MODULES = [dict(file='stub.exe', sha256='$sha'), dict(file='stubtls.dll', sha256='$dllsha', load='lib'),
+           dict(file='stubplain.dll', sha256='$plainsha', load='lib')]
 EXTRA_ENTRIES = []
 NOT_ENTRIES = []
 JUMP_TABLES = {}

@@ -74,6 +74,15 @@ void tls_setup(void)
     }
 }
 
+/* 1 if the module has static TLS (a TLS directory): DisableThreadLibraryCalls is refused for it */
+int tls_module_has(const ModuleEntry *m)
+{
+    for (int i = 0; i < tls_count; i++)
+        if (tls_mods[i].m == m)
+            return 1;
+    return 0;
+}
+
 /* a new thread's blocks (cpu_new): the pointer array at TEB+0x2c */
 /* reuse: a finished thread's array (cpu_release), its blocks filled from the templates again */
 void tls_thread_init(CPU *c, uint32_t reuse)

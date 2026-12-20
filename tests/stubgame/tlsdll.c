@@ -24,12 +24,19 @@ __attribute__((used)) const IMAGE_TLS_DIRECTORY32 _tls_used = {
     (DWORD)(UINT_PTR)(&__xl_a + 1), 0, 0};
 static __thread unsigned dll_value = 0x5678;
 static unsigned seen_in_dllmain;
+static volatile LONG thread_calls;      /* DLL_THREAD_ATTACH calls of DllMain */
+static unsigned disable_answer;         /* DisableThreadLibraryCalls: 0 if it said yes, else the error */
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
 {
     (void)h; (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH)
+    if (reason == DLL_PROCESS_ATTACH) {
         seen_in_dllmain = dll_value;        /* this thread's copy of the template, before anything else */
+        /* refused: a DLL with static TLS keeps its thread calls (ERROR_MOD_NOT_FOUND) */
+        disable_answer = DisableThreadLibraryCalls(h) ? 0 : GetLastError();
+    }
+    if (reason == DLL_THREAD_ATTACH)
+        InterlockedIncrement(&thread_calls);
     return TRUE;
 }
 
@@ -37,3 +44,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
 __declspec(dllexport) unsigned __cdecl stubtls_next(void) { return dll_value++; }
 /* what DllMain saw, and how many THREAD_DETACH callbacks came before the DLL was loaded (none should) */
 __declspec(dllexport) unsigned __cdecl stubtls_seen(void) { return seen_in_dllmain + 0x10000u * (unsigned)detached_before; }
+/* DLL_THREAD_ATTACH calls of DllMain (the DLL asked for none, and was refused: one per thread since) */
+__declspec(dllexport) unsigned __cdecl stubtls_thread_calls(void) { return (unsigned)thread_calls; }
+/* what DisableThreadLibraryCalls answered it: 0 yes, else the error (126) */
+__declspec(dllexport) unsigned __cdecl stubtls_disable_answer(void) { return disable_answer; }
