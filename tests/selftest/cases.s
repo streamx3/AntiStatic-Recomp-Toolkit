@@ -473,6 +473,133 @@ case_x87_int:
         fidiv dword ptr [S + 0x0c]
         fstp qword ptr [R + 20]
         ret
+# SSE3 fisttp m16/m32/m64: a truncating store whatever the rounding mode
+case_sse3_fisttp:
+        fld qword ptr [S + 0x100]
+        fisttp word ptr [R + 0]
+        fld qword ptr [S + 0x108]
+        fisttp dword ptr [R + 4]
+        fld qword ptr [S + 0x110]
+        fisttp qword ptr [R + 8]
+        fld dword ptr [S + 0x200]
+        fchs
+        fisttp dword ptr [R + 16]
+        push 0x0b7f                     # rounding up: fisttp still truncates
+        fldcw [esp]
+        fld qword ptr [S + 0x118]
+        fisttp dword ptr [R + 20]
+        fld qword ptr [S + 0x120]
+        fisttp qword ptr [R + 24]
+        fld dword ptr [S + 0x204]
+        fisttp word ptr [R + 32]
+        mov dword ptr [esp], 0x037f
+        fldcw [esp]
+        add esp, 4
+        mov dword ptr [esp - 4], 0
+        ret
+# overflow: the integer indefinite (0x8000, 0x80000000, 0x8000000000000000). At 32 and 64 bits only
+# negative overflow is compared: Unicorn saturates a positive overflow (and a NaN) to 0x7fffffff /
+# 0x7fff...f, where a real CPU, and so the translation, which runs the host's fisttp, stores the
+# indefinite [verified: the first run of these cases; the runtime's fpu_istt16/32 and fpu_ftol on the
+# host for +-2^63, 2^31, 2^15, NaN and +-inf under round-up: 26 of 26 as the Intel SDM gives them]
+case_sse3_fisttp_ovf:
+        fild dword ptr [S + 0x00]
+        fisttp word ptr [R + 0]
+        fild dword ptr [S + 0x04]
+        fld st(0)
+        fmulp st(1), st
+        fchs
+        fisttp dword ptr [R + 4]
+        fild dword ptr [S + 0x08]
+        fld st(0)
+        fmulp st(1), st
+        fld st(0)
+        fmulp st(1), st
+        fchs
+        fisttp qword ptr [R + 8]
+        fild word ptr [S + 0x0c]
+        fisttp word ptr [R + 16]
+        ret
+# the edges: -2^63 fits, below it the indefinite; 2^63 - 1024; -inf; the 32- and 16-bit limits with a
+# fraction (fit after truncation) and one past them (the indefinite); -0.0; a denormal; -0.5 and -1.5
+# under round-down (0 and -1)
+case_sse3_fisttp_edges:
+        fld qword ptr [fisttp_m2p63]
+        fisttp qword ptr [R + 0]
+        fld qword ptr [fisttp_below_m2p63]
+        fisttp qword ptr [R + 8]
+        fld qword ptr [fisttp_below_2p63]
+        fisttp qword ptr [R + 16]
+        fld qword ptr [fisttp_ninf]
+        fisttp qword ptr [R + 32]
+        fld qword ptr [fisttp_ninf]
+        fisttp word ptr [R + 44]
+        fld qword ptr [fisttp_i32max_frac]
+        fisttp dword ptr [R + 48]
+        fld qword ptr [fisttp_i32min_frac]
+        fisttp dword ptr [R + 52]
+        fld qword ptr [fisttp_i32min_m1]
+        fisttp dword ptr [R + 56]
+        fld qword ptr [fisttp_i16max_frac]
+        fisttp word ptr [R + 60]
+        fld qword ptr [fisttp_i16min_frac]
+        fisttp word ptr [R + 62]
+        fld qword ptr [fisttp_i16_p32768]
+        fisttp word ptr [R + 64]
+        fld qword ptr [fisttp_i16_m32769]
+        fisttp word ptr [R + 66]
+        fld qword ptr [fisttp_mzero]
+        fisttp dword ptr [R + 68]
+        fld qword ptr [fisttp_denorm]
+        fisttp qword ptr [R + 72]
+        push 0x077f                     # rounding down
+        fldcw [esp]
+        fld qword ptr [fisttp_mhalf]
+        fisttp dword ptr [R + 80]
+        fld qword ptr [fisttp_m1p5]
+        fisttp word ptr [R + 84]
+        fld qword ptr [fisttp_m1p5]
+        fisttp qword ptr [R + 88]
+        mov dword ptr [esp], 0x037f
+        fldcw [esp]
+        add esp, 4
+        mov dword ptr [esp - 4], 0
+        ret
+# fisttp of a NaN sets IE in the status word as the other fist forms do (the value stored is the
+# emulator's own, see above: its slot is cleared), one with a fraction sets PE
+case_sse3_fisttp_fsw:
+        fnclex
+        fld qword ptr [fisttp_nan]
+        fisttp dword ptr [R + 0]
+        fnstsw ax
+        and eax, 0x3f
+        mov dword ptr [R + 0], 0
+        fnclex
+        fld qword ptr [fisttp_i32max_frac]
+        fisttp dword ptr [R + 4]
+        fnstsw ax
+        mov ebx, eax
+        and ebx, 0x3f
+        fnclex
+        ret
+        .p2align 3
+fisttp_m2p63:           .quad 0xc3e0000000000000
+fisttp_below_m2p63:     .quad 0xc3e0000000000001
+fisttp_below_2p63:      .quad 0x43dfffffffffffff
+fisttp_nan:             .quad 0x7ff8000000000000
+fisttp_ninf:            .quad 0xfff0000000000000
+fisttp_i32max_frac:     .double 2147483647.99
+fisttp_i32min_frac:     .double -2147483648.99
+fisttp_i32min_m1:       .double -2147483649.0
+fisttp_i16max_frac:     .double 32767.99
+fisttp_i16min_frac:     .double -32768.99
+fisttp_i16_p32768:      .double 32768.0
+fisttp_i16_m32769:      .double -32769.0
+fisttp_mzero:           .quad 0x8000000000000000
+fisttp_denorm:          .quad 0x0000000000000001
+fisttp_mhalf:           .double -0.5
+fisttp_m1p5:            .double -1.5
+        .p2align 4
 case_x87_rounding:
         sub esp, 4
         fnstcw [esp]

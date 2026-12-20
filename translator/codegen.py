@@ -1753,10 +1753,12 @@ class FuncGen:
                 if reg == 0: E('FPUSH((f80)(int32_t)R32(%s));' % ea); return False
                 if reg == 2: E('W32(%s, (uint32_t)fpu_ist32(ST(0)));' % ea); return False
                 if reg == 3: E('W32(%s, (uint32_t)fpu_ist32(ST(0))); FPOP();' % ea); return False
+                if reg == 1: E('W32(%s, (uint32_t)fpu_istt32(ST(0))); FPOP();' % ea); return False   # fisttp m32 (SSE3)
                 if reg == 5: E('FPUSH(RF80(%s));' % ea); return False
                 if reg == 7: E('WF80(%s, ST(0)); FPOP();' % ea); return False
             if op == 0xdd:
                 if reg == 0: E('FPUSH(%s);' % step('(f80)RF64(%s)' % ea)); return False
+                if reg == 1: E('W64(%s, (uint64_t)fpu_ftol(ST(0))); FPOP();' % ea); return False   # fisttp m64 (SSE3)
                 if reg == 2: E('WF64T(0x%x, %s, (double)ST(0));' % (i.addr, ea)); return False
                 if reg == 3: E('WF64T(0x%x, %s, (double)ST(0)); FPOP();' % (i.addr, ea)); return False
                 if reg == 4: E('fpu_rstor(c, %s);' % ea); return False
@@ -1764,6 +1766,7 @@ class FuncGen:
                 if reg == 7: E('W16(%s, fpu_sw(c));' % ea); return False
             if op == 0xdf:
                 if reg == 0: E('FPUSH((f80)(int16_t)R16(%s));' % ea); return False
+                if reg == 1: E('W16(%s, (uint16_t)fpu_istt16(ST(0))); FPOP();' % ea); return False   # fisttp m16 (SSE3)
                 if reg == 2: E('W16(%s, (uint16_t)fpu_ist16(ST(0)));' % ea); return False
                 if reg == 3: E('W16(%s, (uint16_t)fpu_ist16(ST(0))); FPOP();' % ea); return False
                 if reg == 4: E('fpu_fbld(c, %s);' % ea); return False

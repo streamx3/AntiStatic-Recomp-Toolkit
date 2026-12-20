@@ -178,6 +178,9 @@ static inline int32_t fpu_ist32(f80 v) { int32_t r; __asm__("fistpl %0" : "=m"(r
 static inline int64_t fpu_ist64(f80 v) { int64_t r; __asm__("fistpll %0" : "=m"(r) : "t"(v) : "st"); return r; }
 /* truncating store whatever the rounding mode (SSE3): what _ftol does with its fldcw pair */
 static inline int64_t fpu_ftol(f80 v) { int64_t r; __asm__("fisttpll %0" : "=m"(r) : "t"(v) : "st"); return r; }
+/* fisttp m16 / m32 (SSE3): the same truncating store at 16 and 32 bits (integer indefinite on overflow) */
+static inline int16_t fpu_istt16(f80 v) { int16_t r; __asm__("fisttps %0" : "=m"(r) : "t"(v) : "st"); return r; }
+static inline int32_t fpu_istt32(f80 v) { int32_t r; __asm__("fisttpl %0" : "=m"(r) : "t"(v) : "st"); return r; }
 static inline f80 fpu_fsqrt(f80 v) { __asm__("fsqrt" : "+t"(v)); return v; }
 static inline f80 fpu_fabs(f80 v) { __asm__("fabs" : "+t"(v)); return v; }
 static inline f80 fpu_frndint(f80 v) { __asm__("frndint" : "+t"(v)); return v; }

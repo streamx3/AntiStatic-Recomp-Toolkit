@@ -3,6 +3,16 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **SSE3 `fisttp` m16/m32/m64 is translated** (translator/codegen.py, runtime/cpu/cpu.h): the host's
+  `fisttp` through `fpu_istt16`/`fpu_istt32` (new, beside `fpu_ftol`) and `fpu_ftol`, so the store
+  truncates whatever the rounding mode and gives the integer indefinite on overflow and NaN, as the CPU.
+  It was untranslated. Found in Wine's msvcr80 (`pow`). Self-test: `case_sse3_fisttp`, `_ovf`, `_edges`,
+  `_fsw` (Unicorn saturates a positive overflow and a NaN at 32/64 bits where a CPU stores the indefinite:
+  those values are left out, see the cases).
+- **Regenerate**: a program with `fisttp` (listed as untranslated); others translate the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
