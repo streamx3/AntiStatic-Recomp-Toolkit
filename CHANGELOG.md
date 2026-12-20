@@ -3,6 +3,18 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **Option `cpu`: `host` or `p3`** (runtime/win32/kernel32x.c, runtime/cpu/fpu.c; default `PORT_CPU_MODEL`, else
+  `p3`, the fixed Pentium III as before). `host` passes on the host's vendor, signature, brand string (cpuid
+  0x80000002..4) and processor count (at most 32), with only features the translator does: MMX, SSE and SSE2
+  (no SSE3 or later, no 3DNow!); IsProcessorFeaturePresent reports SSE2; GetSystemInfo the family, model and
+  stepping; and the registry's `HARDWARE\DESCRIPTION\System\CentralProcessor\0` (ProcessorNameString,
+  Identifier, VendorIdentifier, ~MHz) is filled as Windows does at boot. `--test` runs keep `p3`. Crysis'
+  dedicated server then logs its CPU line as under Wine on the same machine. Stub game: `cpu_sse2`,
+  `cpu_brand_leaves` (0 with p3) and a `cpu = host` run (both 1).
+- No regenerate. Nothing changes unless a port or player sets `cpu = host`.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

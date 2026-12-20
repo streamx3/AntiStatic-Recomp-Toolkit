@@ -1,6 +1,8 @@
 stub game
 cmdline "C:\Stub\stub.exe" -test
 module_is_image 1
+cpu_sse2 0
+cpu_brand_leaves 0
 heap_sum 1571328
 heap_free 1
 virtualalloc_zeroed 1

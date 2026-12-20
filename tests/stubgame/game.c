@@ -449,6 +449,12 @@ void __stdcall start(void)
     const char *cmd = GetCommandLineA();
     put("cmdline "); put(cmd); put("\n");
     line("module_is_image", GetModuleHandleA(NULL) == (HMODULE)0x400000);
+    /* the processor (option cpu: p3 here, the --test default; run.sh's "cpu = host" run wants both 1):
+       SSE2, and cpuid's brand-string leaves */
+    unsigned xa, xb, xc, xd;
+    __asm__ volatile("cpuid" : "=a"(xa), "=b"(xb), "=c"(xc), "=d"(xd) : "a"(0x80000000u), "c"(0));
+    line("cpu_sse2", IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE) != 0);
+    line("cpu_brand_leaves", xa >= 0x80000004u);
 
     HANDLE heap = GetProcessHeap();
     unsigned *p = HeapAlloc(heap, HEAP_ZERO_MEMORY, 4096);

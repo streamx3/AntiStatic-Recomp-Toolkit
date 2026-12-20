@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include "runtime.h"
+#include "options.h"
 
 /* ------------------------------------------------------------------ UTF-16 helpers */
 const char *gwstr(uint32_t w, char *buf, size_t n)
@@ -58,11 +59,129 @@ static int get_version(uint32_t v, int wide)
 API(KERNEL32, GetVersionExA, 1) { return get_version(ARG(0), 0); }
 API(KERNEL32, GetVersionExW, 1) { return get_version(ARG(0), 1); }
 
+/* THE PROCESSOR (option cpu, default PORT_CPU_MODEL, else "p3"):
+   - p3: the toolkit's fixed Pentium III (fpu.c cpu_cpuid: family 6 model 8, MMX + SSE, no brand string),
+     at most 4 processors, as before;
+   - host: the host's vendor, signature (family/model/stepping) and brand string, with only features the
+     translator translates: leaf 1 edx = the Pentium III's set + SSE2 (bit 26), ecx = 0 (no SSE3: not all
+     of it is translated; no SSSE3/SSE4), extended leaf 0x80000001 = 0 (no 3DNow!, no long mode: a 32-bit
+     program), brand string leaves 0x80000002..4; the host's processor count (at most 32: the width of an
+     affinity mask); IsProcessorFeaturePresent adds PF_XMMI64_INSTRUCTIONS_AVAILABLE (SSE2); GetSystemInfo
+     the family, model and stepping; and the registry key HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0
+     Windows fills at boot (ProcessorNameString, Identifier, VendorIdentifier, ~MHz), which games read for
+     their CPU line [verified: a game server's log then names the CPU, its core count and SSE2 exactly as
+     under Wine on the same machine; with p3 it reported a Pentium III without SSE2 and 4 cores]. --test runs keep p3 (their results must not depend on the machine). */
+#ifndef PORT_CPU_MODEL
+#define PORT_CPU_MODEL "p3"
+#endif
+static int cpu_host = -1;
+static uint32_t host_sig = 0x6fb, host_vendor[3] = {0x756e6547u, 0x49656e69u, 0x6c65746eu};
+static char host_brand[49] = "Intel(R) Core(TM)2 CPU";
+static uint32_t host_mhz = 2000;
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#endif
+int cpu_model_host(void)
+{
+    if (cpu_host < 0)
+        cpu_host = !deterministic && !strcasecmp(option_str("cpu", PORT_CPU_MODEL), "host");
+    return cpu_host;
+}
+static void host_cpu_read(void)
+{
+#if defined(__x86_64__) || defined(__i386__)
+    unsigned a, b, c, d;
+    if (__get_cpuid(0, &a, &b, &c, &d)) {
+        host_vendor[0] = b; host_vendor[1] = d; host_vendor[2] = c;
+    }
+    if (__get_cpuid(1, &a, &b, &c, &d))
+        host_sig = a;
+    if (__get_cpuid(0x80000000u, &a, &b, &c, &d) && a >= 0x80000004u) {
+        uint32_t w[12];
+        for (unsigned l = 0; l < 3; l++)
+            __get_cpuid(0x80000002u + l, &w[4 * l], &w[4 * l + 1], &w[4 * l + 2], &w[4 * l + 3]);
+        memcpy(host_brand, w, 48);
+        host_brand[48] = 0;
+    }
+#endif
+    FILE *f = fopen("/proc/cpuinfo", "r");  /* (the brand where cpuid has none; the clock) */
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            double mhz;
+            if (sscanf(line, "cpu MHz : %lf", &mhz) == 1 || sscanf(line, "cpu MHz\t: %lf", &mhz) == 1) {
+                host_mhz = (uint32_t)(mhz + 0.5);
+                break;
+            }
+        }
+        fclose(f);
+    }
+    char *p = host_brand;               /* (Windows' ProcessorNameString has no leading blanks) */
+    while (*p == ' ') p++;
+    memmove(host_brand, p, strlen(p) + 1);
+    size_t L = strlen(host_brand);
+    memset(host_brand + L, 0, sizeof host_brand - L);
+}
+void cpu_model_init(void)
+{
+    static const char *key = "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0";
+    if (!cpu_model_host()) {
+        settings_delete(key, "ProcessorNameString");    /* (left by an earlier cpu = host run) */
+        settings_delete(key, "Identifier");
+        settings_delete(key, "VendorIdentifier");
+        settings_delete(key, "~MHz");
+        return;
+    }
+    host_cpu_read();
+    char id[96], vendor[13];
+    uint32_t fam = (host_sig >> 8) & 15, model = (host_sig >> 4) & 15;
+    if (fam == 6 || fam == 15) model |= ((host_sig >> 16) & 15) << 4;
+    if (fam == 15) fam += (host_sig >> 20) & 0xff;
+    snprintf(id, sizeof id, "x86 Family %u Model %u Stepping %u", fam, model, host_sig & 15);
+    memcpy(vendor, host_vendor, 12);
+    vendor[12] = 0;
+    registry_set_str(key, "ProcessorNameString", host_brand);
+    registry_set_str(key, "Identifier", id);
+    registry_set_str(key, "VendorIdentifier", vendor);
+    registry_set_dword(key, "~MHz", host_mhz);
+    LOG(LOG_ALWAYS, "cpu = host: \"%s\", %s, %s, %u MHz, features MMX SSE SSE2 (leaf 1 edx %08x, ecx 0)",
+        host_brand, vendor, id, host_mhz, 0x0383f9ffu | (1u << 26));
+}
+void cpu_cpuid_host(CPU *c)
+{
+    uint32_t leaf = c->eax;
+    c->ebx = c->ecx = c->edx = 0;
+    switch (leaf) {
+    case 0:
+        c->eax = 1;
+        c->ebx = host_vendor[0]; c->edx = host_vendor[1]; c->ecx = host_vendor[2];
+        break;
+    case 1:
+        c->eax = host_sig;
+        c->edx = 0x0383f9ffu | (1u << 26); /* FPU ... CMOV, PAT, PSE36, MMX, FXSR, SSE, SSE2 */
+        break;
+    case 0x80000000u:
+        c->eax = 0x80000004u;
+        break;
+    case 0x80000002u: case 0x80000003u: case 0x80000004u: {
+        uint32_t w[4];
+        memcpy(w, host_brand + 16 * (leaf - 0x80000002u), 16);
+        if (leaf == 0x80000004u) { char t[16]; memcpy(t, w, 16); t[15] = 0; memcpy(w, t, 16); }
+        c->eax = w[0]; c->ebx = w[1]; c->ecx = w[2]; c->edx = w[3];
+        break;
+    }
+    default:
+        c->eax = 0;                     /* (leaf 0x80000001 and the rest: nothing) */
+        break;
+    }
+}
+
 API(KERNEL32, IsProcessorFeaturePresent, 1)
 {
     switch (ARG(0)) {
     case 2: case 3: case 6: case 8: return 1;   /* CMPXCHG8B, MMX, SSE, RDTSC */
-    default: return 0;                          /* SSE2, 3DNow!, the FDIV erratum ... */
+    case 10: return cpu_model_host();           /* SSE2 (option cpu = host) */
+    default: return 0;                          /* 3DNow!, SSE3, the FDIV erratum ... */
     }
 }
 
@@ -93,10 +212,12 @@ static uint32_t cpu_count(void)
     if (deterministic)
         return 4;
     long n = sysconf(_SC_NPROCESSORS_ONLN);
+    if (cpu_model_host())               /* (the host's count: at most 32, the width of an affinity mask) */
+        return n < 1 ? 1 : n > 32 ? 32 : (uint32_t)n;
     return n < 1 ? 1 : n > 4 ? 4 : (uint32_t)n;
 #endif
 }
-static uint32_t cpu_mask(void) { return (1u << cpu_count()) - 1; }
+static uint32_t cpu_mask(void) { uint32_t n = cpu_count(); return n >= 32 ? 0xffffffffu : (1u << n) - 1; }
 
 API_WEAK(KERNEL32, GetSystemInfo, 1)
 {
@@ -111,8 +232,15 @@ API_WEAK(KERNEL32, GetSystemInfo, 1)
     W32(b + 20, (uint32_t)n);
     W32(b + 24, 586);
     W32(b + 28, 0x10000);
-    W16(b + 32, 6);
-    W16(b + 34, PORT_CPU_REVISION);
+    if (cpu_model_host()) {             /* wProcessorLevel = family, wProcessorRevision = model << 8 | stepping */
+        uint32_t fam = (host_sig >> 8) & 15, model = (host_sig >> 4) & 15;
+        if (fam == 6 || fam == 15) model |= ((host_sig >> 16) & 15) << 4;
+        W16(b + 32, (uint16_t)fam);
+        W16(b + 34, (uint16_t)(model << 8 | (host_sig & 15)));
+    } else {
+        W16(b + 32, 6);
+        W16(b + 34, PORT_CPU_REVISION);
+    }
     return 0;
 }
 

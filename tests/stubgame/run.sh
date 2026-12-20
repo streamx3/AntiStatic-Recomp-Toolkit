@@ -110,6 +110,20 @@ else
     echo "stub game (test throw): FAILED (exit $code; $B/run_throw.log)"
     fail=1
 fi
+# option cpu = host (kernel32x.c): the host's processor, with SSE2 and its brand string (a real-time run:
+# --test keeps the fixed Pentium III; out of --test the program's exit code 42 comes back as 0, game_exit)
+rm -f $B/user/result.txt
+set +e
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --hidden --option cpu=host \
+    --logfile "$PWD/$B/run_cpu_host.log" >/dev/null 2>&1
+code=$?
+set -e
+if [ $code = 0 ] && grep -qx 'cpu_sse2 1' $B/user/result.txt && grep -qx 'cpu_brand_leaves 1' $B/user/result.txt; then
+    echo "stub game (cpu = host): ok"
+else
+    echo "stub game (cpu = host): FAILED (exit $code; $B/run_cpu_host.log: $(grep '^cpu_' $B/user/result.txt 2>/dev/null | tr '\n' ' '))"
+    fail=1
+fi
 # the same with a wchar_t* (TEST_THROW_TYPE=wstr: Unreal Engine 3's throws)
 rm -f $B/user/result.txt
 set +e

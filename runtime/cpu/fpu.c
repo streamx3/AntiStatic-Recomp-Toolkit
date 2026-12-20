@@ -66,6 +66,12 @@ void cpu_ldmxcsr(CPU *c, uint32_t v)
 #endif
 __attribute__((weak)) void cpu_cpuid(CPU *c)
 {
+    extern int cpu_model_host(void) __attribute__((weak));     /* (weak: the self-test links fpu.c alone) */
+    extern void cpu_cpuid_host(CPU *c) __attribute__((weak));
+    if (cpu_model_host && cpu_cpuid_host && cpu_model_host()) {   /* option cpu = host (kernel32x.c) */
+        cpu_cpuid_host(c);
+        return;
+    }
     uint32_t leaf = c->eax;
     c->ecx = 0;
     switch (leaf) {

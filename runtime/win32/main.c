@@ -997,6 +997,8 @@ void runtime_setup(void)
     sync_init();
     files_init();
     settings_load();
+    extern void cpu_model_init(void);
+    cpu_model_init();                   /* (option cpu: the processor registry key) */
     win_init();
     pad_init();
     port_graphics_init();               /* the port's display layer (DirectDraw, Direct3D 8/9) */
