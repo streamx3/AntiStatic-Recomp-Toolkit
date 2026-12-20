@@ -124,6 +124,7 @@ uint32_t heap_create(uint32_t initial, uint32_t max);
 int heap_destroy(uint32_t heap);
 uint32_t heap_alloc(uint32_t heap, uint32_t size, int zero);
 int heap_free(uint32_t heap, uint32_t p);
+int heap_validate(uint32_t heap, uint32_t p);       /* HeapValidate: p a live block of heap (0: all of it) */
 uint32_t heap_realloc(uint32_t heap, uint32_t p, uint32_t size, int zero, int in_place_only);
 uint32_t heap_size(uint32_t heap, uint32_t p);
 extern uint32_t process_heap;

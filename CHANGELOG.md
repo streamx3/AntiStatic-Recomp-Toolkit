@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **HeapValidate checks the block** (runtime/win32/mem.c `heap_validate`, kernel32x.c): TRUE only for an
+  allocated block of that heap (a block start, found by walking its segment), or with no block for a heap
+  whose segments' block chains are whole. It returned TRUE for anything. Wine's msvcr80 `free()` asks it to
+  tell its main heap's blocks from its small-block heap's, so every small-block free went to the runtime's
+  heap: 19,205 "heap_free(...): not an allocated block" lines in one boot of Crysis' dedicated server, none
+  now. Stub game: `heap_validate` (a live block, a pointer inside it, the whole heap) and
+  `heap_validate_freed` (111 and 1 on v0.2.65).
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

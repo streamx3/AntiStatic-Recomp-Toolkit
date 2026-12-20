@@ -335,6 +335,53 @@ static int valid_block(uint32_t p)
     return p >= ARENA_START + 8 && p < ARENA_END && (R32(p - 4) & F_USED);
 }
 
+/* HeapValidate: with a pointer, whether it is a block of that heap that is allocated (Windows: the
+   block's header is checked against the heap); with NULL, the whole heap: every segment's block chain
+   must add up to the segment, with no block of size 0. Walks the segment's blocks from its start, so p
+   must be a block start, not just inside a block (and the cost grows with the blocks before it). Wine's
+   msvcr80 free() asks it whether a pointer is its main heap's or its small-block heap's; answering
+   yes for everything sent small-block blocks to heap_free [verified: 19,205 "not an allocated block"
+   frees in one boot of a game on Wine's msvcr80 before, none after]. */
+int heap_validate(uint32_t hh, uint32_t p)
+{
+    Heap *h = heap_of(hh);
+    if (!h)
+        return 0;
+    int ok = 0;
+    pthread_mutex_lock(&mem_lock);
+    if (p) {
+        int k = region_find(p);
+        uint32_t seg = k >= 0 ? regions[k].base : 0;
+        int mine = 0;
+        for (int i = 0; i < h->nsegs && !mine; i++)
+            mine = h->segs[i] == seg;
+        if (mine && p >= seg + 8) {
+            uint32_t end = seg + regions[k].size;
+            for (uint32_t b = seg; b < end; ) {
+                uint32_t sz = bsize(b);
+                if (b == p - 8) { ok = (bflags(b) & F_USED) != 0; break; }
+                if (b > p - 8 || !sz || (bflags(b) & F_LAST)) break;
+                b += sz;
+            }
+        }
+    } else {
+        ok = 1;
+        for (int i = 0; i < h->nsegs && ok; i++) {
+            int k = region_find(h->segs[i]);
+            if (k < 0) { ok = 0; break; }
+            uint32_t seg = h->segs[i], end = seg + regions[k].size, b = seg;
+            for (;;) {
+                uint32_t sz = bsize(b);
+                if (!sz || b + sz > end) { ok = 0; break; }
+                if (bflags(b) & F_LAST) { ok = b + sz <= end; break; }
+                b += sz;
+            }
+        }
+    }
+    pthread_mutex_unlock(&mem_lock);
+    return ok;
+}
+
 int heap_free(uint32_t hh, uint32_t p)
 {
     __atomic_fetch_add(&mem_heap_ops, 1, __ATOMIC_RELAXED);

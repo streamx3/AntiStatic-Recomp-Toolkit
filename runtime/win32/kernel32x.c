@@ -292,7 +292,7 @@ API(KERNEL32, GetTimeZoneInformation, 1)
 
 /* ------------------------------------------------------------------ memory */
 API(KERNEL32, GetProcessHeap, 0) { return process_heap; }
-API(KERNEL32, HeapValidate, 3) { return 1; }
+API(KERNEL32, HeapValidate, 3) { return (uint32_t)heap_validate(ARG(0), ARG(2)); }   /* (heap, flags, block) */
 API(KERNEL32, HeapCompact, 2) { return 0x100000; }
 API(KERNEL32, HeapWalk, 2) { set_last_error(259); return 0; }
 

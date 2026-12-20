@@ -455,7 +455,11 @@ void __stdcall start(void)
     unsigned sum = 0;
     for (int i = 0; i < 1024; i++) { p[i] = (unsigned)i * 3u; sum += p[i]; }
     line("heap_sum", sum);
+    /* HeapValidate: a live block of the heap (1), a pointer inside it (0), the whole heap (1); a freed
+       block (0). Wine's msvcr80 free() asks it whose block a pointer is. */
+    line("heap_validate", HeapValidate(heap, 0, p) * 100u + HeapValidate(heap, 0, p + 1) * 10u + HeapValidate(heap, 0, NULL));
     line("heap_free", HeapFree(heap, 0, p) != 0);
+    line("heap_validate_freed", HeapValidate(heap, 0, p));
 
     unsigned char *v = VirtualAlloc(NULL, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     line("virtualalloc_zeroed", v && v[0] == 0 && v[(1 << 20) - 1] == 0);
