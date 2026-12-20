@@ -337,7 +337,23 @@ API(KERNEL32, VirtualQuery, 3)
 /* ------------------------------------------------------------------ errors, misc */
 API(KERNEL32, SetLastError, 1) { set_last_error(ARG(0)); return 0; }
 API(KERNEL32, SetErrorMode, 1) { return 0; }
-API(KERNEL32, DisableThreadLibraryCalls, 1) { return 1; }
+/* DisableThreadLibraryCalls(module): no more DLL_THREAD_ATTACH / DETACH calls of that DLL's DllMain (its
+   TLS callbacks still run, as Windows' LdrpInitializeThread). It said yes and changed nothing, so every
+   new thread still called the DllMains that had asked not to be [verified: stub game
+   dll_thread_calls_disabled]. Refused for a DLL with static TLS, as Windows documents (main.c
+   module_disable_thread_calls) [verified: stub game dll_disable_thread_calls_static_tls]. The error
+   is ERROR_MOD_NOT_FOUND in both cases [guess: ReactOS' LdrDisableThreadCalloutsForDll answers
+   STATUS_DLL_NOT_FOUND for both, as remembered; not checked on Windows]. */
+API(KERNEL32, DisableThreadLibraryCalls, 1)
+{
+    extern int module_disable_thread_calls(uint32_t base);
+    LOG(LOG_API, "DisableThreadLibraryCalls(%08x)", ARG(0));
+    if (!module_disable_thread_calls(ARG(0))) {
+        set_last_error(126);            /* ERROR_MOD_NOT_FOUND */
+        return 0;
+    }
+    return 1;
+}
 API(KERNEL32, DebugBreak, 0) { LOG(LOG_ALWAYS, "DebugBreak from %08x (ignored)", R32(c->esp)); return 0; }
 API(KERNEL32, Beep, 2) { return 1; }
 API(KERNEL32, FatalExit, 1) { LOG(LOG_ALWAYS, "FatalExit(%d)", (int)ARG(0)); process_exit((int)ARG(0)); }

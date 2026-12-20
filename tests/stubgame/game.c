@@ -490,6 +490,37 @@ static void thread_test(void)
     CloseHandle(mtx);
 }
 
+/* stubtls.dll (tlsdll.c), loaded here, after the worker threads have ended: its static TLS from its own
+   template in this thread and in a new one, and DllMain saw it too */
+typedef unsigned (__cdecl *u_fn)(void);
+static u_fn tls_dll_next;
+static DWORD WINAPI tls_dll_worker(LPVOID arg) { (void)arg; return tls_dll_next(); }
+static void tls_dll_test(void)
+{
+    HMODULE plain = LoadLibraryA("stubplain.dll");      /* (no static TLS: it asks for no thread calls) */
+    HMODULE m = LoadLibraryA("stubtls.dll");
+    tls_dll_next = (u_fn)GetProcAddress(m, "stubtls_next");
+    u_fn seen = (u_fn)GetProcAddress(m, "stubtls_seen");
+    if (!tls_dll_next || !seen) { line("dll_tls_loaded", 0); return; }
+    line("dll_tls_main", tls_dll_next());
+    line("dll_tls_main_again", tls_dll_next());
+    HANDLE t = CreateThread(NULL, 0, tls_dll_worker, NULL, 0, NULL);
+    DWORD code = 0;
+    WaitForSingleObject(t, 10000);
+    GetExitCodeThread(t, &code);
+    CloseHandle(t);
+    line("dll_tls_new_thread", code);
+    line("dll_tls_dllmain_and_early_detach", seen());
+    /* DisableThreadLibraryCalls: the DLL without static TLS gets no thread calls after it (0); the one
+       with static TLS is refused (ERROR_MOD_NOT_FOUND, as Windows documents) and gets this thread's */
+    u_fn plain_calls = (u_fn)GetProcAddress(plain, "stubplain_thread_calls");
+    line("dll_thread_calls_disabled", plain_calls ? plain_calls() : 99);
+    u_fn answer = (u_fn)GetProcAddress(m, "stubtls_disable_answer");
+    line("dll_disable_thread_calls_static_tls", answer ? answer() : 99);
+    u_fn thread_calls = (u_fn)GetProcAddress(m, "stubtls_thread_calls");
+    line("dll_thread_calls_static_tls", thread_calls ? thread_calls() : 99);
+}
+
 static void link_test(void)
 {
     line("port_import", StubExtValue());
@@ -569,6 +600,7 @@ void __stdcall start(void)
     window_test();
     loader_lock_test();
     thread_test();
+    tls_dll_test();
 
     /* the game's CD (port.h PORT_CD_LABEL): drive D:, its label, a file on it */
     line("cd_drive_type", GetDriveTypeA("D:\\"));
