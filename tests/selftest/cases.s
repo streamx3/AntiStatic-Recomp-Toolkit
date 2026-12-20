@@ -563,6 +563,164 @@ case_flags16_loop16:
         mov [R + 8], ecx
         mov [R + 12], esi
         ret
+# pushf / popf: the upper flags a ring-3 program can toggle (NT, AC, ID; bit 1 always set), as
+# CPU-detection code tests them (8086: bits 12-15 stuck at 1; 286: NT and IOPL stuck at 0; 386: AC
+# fixed; 486: ID fixed). Unicorn runs at CPL 0, where popf also changes IOPL and IF, so those are
+# masked out (0x00244cd7: ID AC NT DF bit 1 and the arithmetic flags); smsw: only PE is compared
+# (Unicorn's CR0 is 0x13 here, Windows' 0x80050033)
+case_flags_upper:
+        pushfd
+        pop ebx
+        mov eax, ebx
+        xor eax, 0x00244000
+        push eax
+        popfd
+        pushfd
+        pop eax
+        and eax, 0x00244cd7
+        mov [R + 0], eax
+        push 0
+        popfd
+        pushfd
+        pop ecx
+        and ecx, 0x00244cd7
+        mov [R + 4], ecx
+        pushfw
+        pop ax
+        and ax, 0x0dff                  # (IF: cleared above at the emulator's CPL 0, fixed at 1 at ring 3)
+        push ax
+        popfw
+        pushfw
+        pop dx
+        and edx, 0xf000
+        mov [R + 8], edx
+        or ax, 0x4000
+        push ax
+        popfw
+        pushfw
+        pop dx
+        and edx, 0x4000
+        mov [R + 12], edx
+        push ebx
+        popfd
+        pushfd
+        pop dword ptr [R + 16]
+        and dword ptr [R + 16], 0x00244cd7
+        smsw esi
+        and esi, 1
+        smsw word ptr [R + 20]
+        and dword ptr [R + 20], 1
+        smsw di
+        and edi, 1
+        ret
+# the classic processor-class check (written for this test in the well-known pattern): 8086 if
+# flags bits 12-15 cannot be cleared, 286 if they cannot be set, 386 if AC cannot be toggled, 486
+# without CPUID if ID cannot be toggled, else 5 (CPUID there). eax = the class, esi = smsw's PE
+case_cpu_class:
+        push ebx
+        pushfw
+        pop ax
+        mov cx, ax
+        and ax, 0x0fff
+        push ax
+        popfw
+        pushfw
+        pop ax
+        and ax, 0xf000
+        cmp ax, 0xf000
+        mov eax, 0
+        je 9f
+        smsw esi
+        and esi, 1
+        or cx, 0xf000
+        push cx
+        popfw
+        pushfw
+        pop ax
+        and eax, 0xf000
+        mov eax, 2
+        je 9f
+        pushfd
+        pop eax
+        mov ebx, eax
+        xor eax, 0x40000
+        push eax
+        popfd
+        pushfd
+        pop eax
+        cmp eax, ebx
+        mov eax, 3
+        je 8f
+        push ebx
+        popfd
+        pushfd
+        pop eax
+        mov ebx, eax
+        xor eax, 0x200000
+        push eax
+        popfd
+        pushfd
+        pop eax
+        cmp eax, ebx
+        mov eax, 4
+        je 8f
+        mov eax, 5
+8:      push ebx
+        popfd
+9:      pop ebx
+        mov ecx, 0
+        mov edx, 0
+        mov dword ptr [esp - 4], 0      # (flag images left below the stack pointer: IOPL differs,
+        mov dword ptr [esp - 8], 0      #  the emulator runs at CPL 0)
+        mov dword ptr [esp - 12], 0
+        mov dword ptr [esp - 16], 0
+        ret
+# popfd / popfw: what ring 3 can change; the 16-bit forms keep AC and ID; pushfw writes 2 bytes.
+# Every bit is compared but TF (8), IF (9) and IOPL (12-13), which popf changes at the emulator's
+# CPL 0: the reserved bits 3, 5, 15 and 22-31, RF and VM (16, 17), VIF and VIP (19, 20) are
+# compared
+# mask 0xffffccff
+case_popfd_all:
+        push 0xfffffeff                 # everything but TF
+        popfd
+        FL 0
+        push 0
+        popfd
+        FL 4
+        push 0x00034000                 # NT, RF, VM: RF and VM must not stick
+        popfd
+        FL 8
+        push 0x202
+        popfd
+        ret
+# mask 0xffffccff
+case_popfw_keeps_acid:
+        push 0x00240000                 # AC and ID
+        popfd
+        pushw 0xfeff                    # 16 bits: everything but TF (NT, IOPL, bit 15 ...)
+        popfw
+        FL 0
+        pushw 0
+        popfw
+        FL 4
+        push 0x202
+        popfd
+        ret
+case_pushfw_2bytes:
+        push 0x00244ad5
+        popfd
+        mov dword ptr [esp - 4], 0x11223344
+        mov dword ptr [esp - 8], 0x55667788
+        pushfw
+        movzx ebx, word ptr [esp]
+        and ebx, 0xccff                 # (IF and IOPL left out: the CPL difference)
+        mov word ptr [esp], 0
+        add esp, 2
+        movzx ecx, word ptr [esp - 4]   # the low half of that dword: still 0x3344 (2 bytes written)
+        mov edx, [esp - 8]              # untouched
+        push 0x202
+        popfd
+        ret
 
 # ---------------------------------------------------------------- SSE and MMX
 # mask 0xc5

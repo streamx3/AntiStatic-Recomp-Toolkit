@@ -18,7 +18,7 @@ WEIRD = {'in', 'out', 'insb', 'insw', 'insd', 'outsb', 'outsw', 'outsd', 'hlt', 
          'lidt', 'sgdt', 'sidt', 'sldt', 'lldt', 'str', 'ltr', 'lar', 'lsl', 'clts', 'invd',
          'wbinvd', 'rdmsr', 'wrmsr', 'sysenter', 'sysexit', 'syscall', 'sysret', 'aaa', 'aas',
          'daa', 'das', 'aam', 'aad', 'salc', 'femms', 'retf', 'lcall', 'ljmp', 'int1', 'icebp',
-         'ud2', 'verr', 'verw', 'smsw', 'lmsw', 'invlpg', 'rsm', 'cmpxchg8b', 'pi2fd', 'pi2fw',
+         'ud2', 'verr', 'verw', 'lmsw', 'invlpg', 'rsm', 'cmpxchg8b', 'pi2fd', 'pi2fw',
          'ud0', 'ud1', 'fsetpm', 'fneni', 'fndisi'}
 
 # The MMX the translator does (codegen.FuncGen.mmx): a small integer set (a colour blend)
@@ -96,7 +96,8 @@ def is_weird(i):
     if m == 'int':
         return True
     if m.startswith('p') and m not in ('push', 'pop', 'pushal', 'popal', 'pushaw', 'popaw', 'pushfd',
-                                       'popfd', 'pause') and m not in simd.MNEMONICS and m not in MMX:
+                                       'popfd', 'pushf', 'popf', 'pause') \
+            and m not in simd.MNEMONICS and m not in MMX:
         return True                      # other MMX / 3DNow!: never run (the CPU the program sees has none)
     for op in i.ops:
         if op[0] == 'r' and op[1] in ('cs', 'ds', 'es', 'ss', 'fs', 'gs', 'cr0', 'dr0'):

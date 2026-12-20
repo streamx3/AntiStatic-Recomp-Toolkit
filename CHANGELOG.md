@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **The classic CPU-class check runs as on a CPU** (translator/codegen.py, discover.py, runtime/cpu/cpu.h):
+  popf keeps NT (bit 14) along with AC and ID (`c->eflags_x`; 16-bit popf changes NT only), pushf shows it,
+  and `smsw` is translated (0x0033, or CR0 0x80050033 in a 32-bit register). NT was dropped, so the 286
+  test (can flags bits 12-15 be set?) failed and the check reported a 286; `smsw` was untranslated, and
+  discovery counted it and 16-bit pushf/popf as unexpected. Found in Crysis' CrySystem (its CPU detection's
+  fallback path). Self-test: `case_flags_upper`, `case_cpu_class` (5, CPUID; with NT dropped, 2),
+  `case_popfd_all`, `case_popfw_keeps_acid`, `case_pushfw_2bytes`.
+- **Regenerate**: a program with `smsw` or that reads NT back through pushf; others translate the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

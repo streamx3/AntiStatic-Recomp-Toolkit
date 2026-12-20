@@ -1020,18 +1020,26 @@ class FuncGen:
             return False
         if m in ('pushfd', 'pushf'):
             # the flags as the program sees them: the arithmetic ones, the direction flag, IF and
-            # the always-one bit (pushf/popf pairs save the direction flag round an inline memset).
+            # the always-one bit (pushf/popf pairs save the direction flag round an inline memset),
+            # and NT, AC and ID as popf left them (c->eflags_x); IOPL reads 0 (ring 3).
             # pushf (the 0x66 prefix) pushes the low 16 bits only (from pcrecomp)
             n = 2 if m == 'pushf' else 4
             E('{ uint32_t v = cf | (pf << 2) | (af << 4) | (zf << 6) | (sf << 7) | (of << 11) | '
               '(c->df << 10) | 0x202u | c->eflags_x; esp -= %d; W%d(esp, v); }' % (n, 8 * n))
             return False
         if m in ('popfd', 'popf'):
-            # popf (0x66): 16 bits, the upper flags (ID, AC) as they were
-            rd, n, x = ('R16', 2, '') if m == 'popf' else ('R32', 4, ' c->eflags_x = v & 0x240000u;')
+            # what a ring-3 program can change: the arithmetic flags, DF, and NT (bit 14), AC (18) and
+            # ID (21), which CPU-detection code toggles; IF, IOPL, TF, VM, RF stay (popf ignores IOPL and
+            # IF at CPL 3; TF would single-step, not modelled). popf (0x66): 16 bits, AC and ID kept
+            # [verified: self-test case_cpu_class, the classic class check, finds CPUID (5) as Unicorn
+            # does; with NT dropped the translation reports a 286 (2)]
+            if m == 'popf':
+                rd, n, x = 'R16', 2, ' c->eflags_x = (c->eflags_x & ~0x4000u) | (v & 0x4000u);'
+            else:
+                rd, n, x = 'R32', 4, ' c->eflags_x = v & 0x244000u;'
             E('{ uint32_t v = %s(esp); esp += %d; cf = v & 1; pf = (v >> 2) & 1; af = (v >> 4) & 1; '
               'zf = (v >> 6) & 1; sf = (v >> 7) & 1; of = (v >> 11) & 1; c->df = (v >> 10) & 1;%s }' % (rd, n, x))
-            return False   # (ID and AC: what CPU-detection code toggles)
+            return False   # (NT, AC and ID: what CPU-detection code toggles)
         if m in ('pushaw', 'pushal'):
             n = 2 if m == 'pushaw' else 4
             E('{ uint32_t s0 = esp; uint32_t r[8] = {eax, ecx, edx, ebx, s0, ebp, esi, edi}; '
@@ -1044,6 +1052,16 @@ class FuncGen:
               'edi = (edi & %s) | r[7]; esi = (esi & %s) | r[6]; ebp = (ebp & %s) | r[5]; '
               'ebx = (ebx & %s) | r[3]; edx = (edx & %s) | r[2]; ecx = (ecx & %s) | r[1]; '
               'eax = (eax & %s) | r[0]; }' % ((8 * n, n) + (keep,) * 7))
+            return False
+        if m == 'smsw':
+            # the machine status word (CR0's low bits) a Windows program reads: PE, MP, ET, NE (0x33); a
+            # 32-bit register gets CR0 as Windows sets it (PG, AM, WP too: 0x80050033) [guess: the bits
+            # beyond PE; class checks read only PE, the protected-mode bit]
+            d = ops[0]
+            if d[0] == 'r' and self.opsize(d) == 4:
+                E(self.wr(d, '0x80050033u'))
+            else:
+                E(self.wr(('m', 2) + tuple(d[2:]) if d[0] == 'm' else d, '0x0033u'))
             return False
         if m == 'cpuid':
             E('SAVE(); cpu_cpuid(c); LOAD();')

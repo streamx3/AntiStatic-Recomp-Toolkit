@@ -25,7 +25,8 @@ typedef struct CPU {
     uint32_t eflags;       /* flags handed between functions (CRT maths helpers) */
     uint32_t df;           /* direction flag */
     uint32_t fs_base;      /* thread information block */
-    uint32_t eflags_x;     /* EFLAGS.ID and AC as popf left them (the 486 and CPUID checks toggle them) */
+    uint32_t eflags_x;     /* EFLAGS.ID, AC and NT as popf left them (the 286, 386, 486 and CPUID
+                              checks toggle them) */
     uint32_t mxcsr;        /* the program's SSE control word (the host's has exceptions masked) */
     __m128 xmm[8];         /* SSE registers (locals x0..x7 in the generated code) */
     uint64_t mm[8];        /* MMX registers (kept apart from the x87 stack) */
