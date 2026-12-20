@@ -694,6 +694,28 @@ call_next_b:
         add esp, 4
         mov [R + 4], esp
         ret
+# GCC's padding with a cs: prefix, `lea esi, cs:[esi + eiz*1 + 0]` (inside functions and between them, as
+# GCC emits it with -O2), a lea with a cs: operand, and the 10-byte `nopw cs:[eax + eax*1 + 0]`. The
+# function with the padding is reached only through a pointer (as callbacks and vtable entries are), so
+# discovery must accept it as a function: it turned it away for the cs: operand
+case_cs_lea_pad:
+        mov edx, offset cs_lea_pad_fn
+        call edx
+        lea ebx, cs:[ecx + 4]
+        ret
+cs_lea_pad_fn:
+        push ebp
+        mov ebp, esp
+        mov esi, eax
+        .byte 0x2e, 0x8d, 0xb4, 0x26, 0, 0, 0, 0        # lea esi, cs:[esi + eiz*1 + 0]
+        add esi, 1
+        pop ebp
+        ret
+case_nopw_cs_pad:
+        mov esi, eax
+        .byte 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0  # nopw cs:[eax + eax*1 + 0]
+        add esi, 1
+        ret
 
 # a computed jump into a run of one-byte copies: 0..3 more bytes copied by where it lands (AMD's
 # MMX memcpy tail, `and; neg; add; jmp reg`: pcrecomp 182c09d)

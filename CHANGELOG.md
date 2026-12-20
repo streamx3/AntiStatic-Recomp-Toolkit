@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **GCC's `lea esi, cs:[esi+eiz]` padding no longer rejects a function** (translator/discover.py): a `lea` with
+  a cs: operand is accepted (lea ignores the segment; codegen already dropped it). Code built with GCC
+  (Wine's msvcr80/msvcp80, MinGW programs) pads with it, so discovery logged an error in every such
+  function and turned away every one found only through a pointer: in Wine's msvcr80, 252 of 256 discovery
+  errors and 115 rejected functions. Other cs: operands are still unexpected. Self-test: `case_cs_lea_pad`
+  (its function, reached through a pointer, was not translated on v0.2.65), `case_nopw_cs_pad`.
+- **Regenerate**: a program built with GCC (functions that were rejected are translated now); MSVC-built ones
+  translate the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

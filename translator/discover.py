@@ -104,6 +104,11 @@ def is_weird(i):
                 continue                 # flat segments: reading ds, or loading es with it
             return True
         if op[0] == 'm' and op[2] not in (None, 'fs', 'ds', 'ss', 'es'):
+            if op[2] == 'cs' and m == 'lea':
+                # GCC's alignment padding `lea esi, cs:[esi+eiz]` (2e 8d b4 26 ...): lea ignores the
+                # segment [verified: Wine's GCC-built msvcr80/msvcp80 hold 988 of these and no other cs:
+                # operand; they were 252 of msvcr80's 256 discovery errors]
+                continue
             return True
     return False
 
