@@ -848,6 +848,8 @@ static uint32_t attrs_of(const char *host)
     snprintf(user, sizeof user, "%s/", user_dir);
     if (!S_ISDIR(st.st_mode) && strncmp(host, user, strlen(user)))
         a |= 0x01;                                              /* the game folder is read-only */
+    else if (!S_ISDIR(st.st_mode) && !(st.st_mode & S_IWUSR))
+        a |= 0x01;                                              /* made read-only (SetFileAttributes) */
     return a;
 }
 
@@ -869,8 +871,38 @@ static uint32_t get_attrs(const char *win)
 
 API(KERNEL32, GetFileAttributesA, 1) { return get_attrs(gstr(ARG(0))); }
 API(KERNEL32, GetFileAttributesW, 1) { char b[1024]; return get_attrs(gwstr(ARG(0), b, sizeof b)); }
-API(KERNEL32, SetFileAttributesA, 2) { return get_attrs(gstr(ARG(0))) != 0xffffffffu; }
-API(KERNEL32, SetFileAttributesW, 2) { char b[1024]; return get_attrs(gwstr(ARG(0), b, sizeof b)) != 0xffffffffu; }
+/* SetFileAttributes: FILE_ATTRIBUTE_READONLY is kept as the host file's write permission (a game-folder
+   file that is made writable is copied to the user folder first, as a write would), so GetFileAttributes
+   reports it and a write is refused, as on Windows. It only said yes before, and the attribute was
+   lost [verified: stub game file_read_only]. The other attributes (hidden, system, archive, ...) are
+   accepted and not kept: GetFileAttributes derives them. */
+static int set_attrs(const char *win, uint32_t want)
+{
+    char host[2048];
+    uint32_t a = get_attrs(win);
+    if (a == 0xffffffffu)
+        return 0;
+    LOG(LOG_FILE, "SetFileAttributes(\"%s\", %x)", win, want);
+    if (a & 0x10)
+        return 1;                                       /* (a folder: nothing kept) */
+    if (!!(a & 1) == !!(want & 1))
+        return 1;
+    if (!path_to_host(win, host, sizeof host, !(want & 1)))   /* (clearing it: the user folder's copy) */
+        return 1;                                       /* (setting it on a game-folder file: it already is) */
+    struct stat st;
+    char user[2048];
+    snprintf(user, sizeof user, "%s/", user_dir);
+    if (strncmp(host, user, strlen(user)) || stat(host, &st) != 0)
+        return 1;
+    mode_t m = want & 1 ? st.st_mode & ~(mode_t)(S_IWUSR | S_IWGRP | S_IWOTH) : st.st_mode | S_IWUSR;
+    if (chmod(host, m & 07777) != 0) {
+        set_last_error(5);
+        return 0;
+    }
+    return 1;
+}
+API(KERNEL32, SetFileAttributesA, 2) { return set_attrs(gstr(ARG(0)), ARG(1)); }
+API(KERNEL32, SetFileAttributesW, 2) { char b[1024]; return set_attrs(gwstr(ARG(0), b, sizeof b), ARG(1)); }
 
 static int make_dir(const char *win)
 {

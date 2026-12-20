@@ -491,6 +491,20 @@ void __stdcall start(void)
     line("tick_moves", GetTickCount() >= t0);
     LARGE_INTEGER f;
     line("qpc_freq_nonzero", QueryPerformanceFrequency(&f) && f.QuadPart != 0);
+    /* SetFileAttributes keeps FILE_ATTRIBUTE_READONLY: a new file made read-only reads back so and cannot
+       be opened for writing, and is writable again once the attribute is cleared (111) */
+    HANDLE af = CreateFileA("C:\\Stub\\attr.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CloseHandle(af);
+    SetFileAttributesA("C:\\Stub\\attr.txt", FILE_ATTRIBUTE_READONLY);
+    unsigned ro = (GetFileAttributesA("C:\\Stub\\attr.txt") & FILE_ATTRIBUTE_READONLY) != 0;
+    af = CreateFileA("C:\\Stub\\attr.txt", GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    unsigned refused = af == INVALID_HANDLE_VALUE;
+    if (!refused)
+        CloseHandle(af);
+    SetFileAttributesA("C:\\Stub\\attr.txt", FILE_ATTRIBUTE_NORMAL);
+    unsigned rw = (GetFileAttributesA("C:\\Stub\\attr.txt") & FILE_ATTRIBUTE_READONLY) == 0;
+    DeleteFileA("C:\\Stub\\attr.txt");
+    line("file_read_only", ro * 100 + refused * 10 + rw);
 
     put("maths "); put_hex(maths()); put("\n");
     put("mix "); put_hex(stub_mix(0x12345678u, 0xcafef00du)); put("\n");

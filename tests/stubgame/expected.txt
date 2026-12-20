@@ -15,6 +15,7 @@ tls_callbacks_process_thread_detach 111
 registry_back 4660
 tick_moves 1
 qpc_freq_nonzero 1
+file_read_only 111
 maths 6d3fb096
 mix 771ab9a8
 setjmp_imported 7241

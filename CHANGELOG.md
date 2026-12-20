@@ -3,6 +3,15 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **SetFileAttributes keeps the read-only attribute** (runtime/win32/files.c): `FILE_ATTRIBUTE_READONLY` is set
+  and cleared as the host file's write permission (a game-folder file made writable is first copied to the
+  user folder, as a write would be), so GetFileAttributes reports it and a write is refused, as on Windows.
+  SetFileAttributes said yes and kept nothing. The other attributes are still accepted and not kept. Stub
+  game: `file_read_only` (1 on v0.2.65, 111 now; needs a file system with permissions, not exFAT/FAT).
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
