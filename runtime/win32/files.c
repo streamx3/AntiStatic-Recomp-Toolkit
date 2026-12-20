@@ -309,7 +309,7 @@ __attribute__((weak)) int port_file_hidden(const char *winpath)
     return 0;
 }
 
-static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, const char *fn)
+static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, uint32_t flags, const char *fn)
 {
     if (name && port_file_hidden(name)) {
         LOG(LOG_FILE, "%s(\"%s\"): hidden by the port", fn, name);
@@ -362,8 +362,14 @@ static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, co
         return 0xffffffffu;
     }
     struct stat st;
-    if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+    /* a folder opens only with FILE_FLAG_BACKUP_SEMANTICS (0x02000000), as on Windows (CreateFile's
+       documentation): a handle for GetFileInformationByHandle, GetFileTime and the like (a program
+       finds a folder's real path with CreateFile and GetFinalPathNameByHandle); without the flag
+       ERROR_ACCESS_DENIED, as before. Every folder was refused, flag or not [verified: a game's
+       launcher took a wrong user folder from it; right with this] */
+    if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) && !(flags & 0x02000000u)) {
         close(fd);
+        LOG(LOG_FILE, "%s(\"%s\") -> failed (a folder, no FILE_FLAG_BACKUP_SEMANTICS)", fn, name);
         set_last_error(5);
         return 0xffffffffu;
     }
@@ -377,8 +383,8 @@ static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, co
     return h;
 }
 
-API(KERNEL32, CreateFileA, 7) { return create_file(gstr(ARG(0)), ARG(1), ARG(4), "CreateFileA"); }
-API(KERNEL32, CreateFileW, 7) { char b[1024]; return create_file(gwstr(ARG(0), b, sizeof b), ARG(1), ARG(4), "CreateFileW"); }
+API(KERNEL32, CreateFileA, 7) { return create_file(gstr(ARG(0)), ARG(1), ARG(4), ARG(5), "CreateFileA"); }
+API(KERNEL32, CreateFileW, 7) { char b[1024]; return create_file(gwstr(ARG(0), b, sizeof b), ARG(1), ARG(4), ARG(5), "CreateFileW"); }
 
 /* OpenFile (16-bit style): OF_EXIST asks only whether the file is there; the OFSTRUCT gets
    the full path. Returns the handle, 1 for OF_EXIST, or HFILE_ERROR. */
@@ -406,7 +412,7 @@ API(KERNEL32, OpenFile, 3)
         return 0xffffffffu;
     }
     uint32_t access_ = (style & 3) == 1 ? GENERIC_WRITE : (style & 3) == 2 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
-    uint32_t h = create_file(name, access_, (style & 0x1000) ? 2 : 3, "OpenFile");   /* OF_CREATE */
+    uint32_t h = create_file(name, access_, (style & 0x1000) ? 2 : 3, 0, "OpenFile");   /* OF_CREATE */
     if (h == 0xffffffffu) W16(of + 2, (uint16_t)get_last_error());
     return h;
 }

@@ -3,6 +3,16 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **CreateFile opens a folder when `FILE_FLAG_BACKUP_SEMANTICS` is given** (runtime/win32/files.c), as
+  Windows does: a handle for GetFileInformationByHandle, GetFileTime and the like. Without the flag a folder
+  is still refused (ERROR_ACCESS_DENIED), now with a log line. Every folder was refused, so a program that
+  finds a folder's real path through a handle (CreateFile, then GetFinalPathNameByHandle) failed: Crysis'
+  launcher then printed a wrong user folder. Checked in that game. Stub game: `folder_handle` (0 on
+  v0.2.65), `folder_without_flag_refused`.
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

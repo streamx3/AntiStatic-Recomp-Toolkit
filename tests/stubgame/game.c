@@ -519,6 +519,18 @@ void __stdcall start(void)
     put("cd_file "); put(buf); put("\n");
     line("cd_read_only", (GetFileAttributesA("D:\\disc.txt") & FILE_ATTRIBUTE_READONLY) != 0);
 
+    /* a folder opens with FILE_FLAG_BACKUP_SEMANTICS (a handle for GetFileInformationByHandle) and is
+       refused without it (ERROR_ACCESS_DENIED), as on Windows */
+    BY_HANDLE_FILE_INFORMATION fi;
+    HANDLE dir = CreateFileA("C:\\Stub\\CD", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    line("folder_handle", dir != INVALID_HANDLE_VALUE && GetFileInformationByHandle(dir, &fi) &&
+                          (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY));
+    if (dir != INVALID_HANDLE_VALUE)
+        CloseHandle(dir);
+    dir = CreateFileA("C:\\Stub\\CD", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    line("folder_without_flag_refused", dir == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+
     HANDLE h = CreateFileA("result.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     DWORD wrote = 0;
     WriteFile(h, out, (DWORD)outn, &wrote, NULL);
