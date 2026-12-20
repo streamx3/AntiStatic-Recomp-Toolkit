@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **Locks read DXVK's memory with streaming loads** (runtime/d3d9/d3d9.c `host_read`): the copy out of a
+  locked level or a READONLY buffer range into the program's memory was a `memcpy`. Where the Vulkan driver
+  has no memory type both coherent and cached (Intel's Mesa driver on Meteor Lake), DXVK's mapped memory is
+  write-combined and reads at 90 to 240 MB/s: one lock of a 1024x1024 A8R8G8B8 level took 17 to 47 ms. With
+  SSE4.1 streaming loads (MOVNTDQA, after an MFENCE) it takes 1.5 to 1.9 ms. Copies of 1 KB and more on
+  x86-64 hosts with SSE4.1 (checked at run time); everything else still takes `memcpy`. The copy back at
+  unlock (a write) is unchanged.
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

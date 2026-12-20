@@ -1272,6 +1272,43 @@ HOSTFN(sp_IDirect3DSwapChain9_GetPresentParameters, 2)
     return r;
 }
 
+/* READING DXVK'S MEMORY. A locked buffer or texture level is Vulkan memory mapped by the driver. Where the
+   driver has no memory type that is both coherent and cached (Intel's driver on Meteor Lake: its types are
+   coherent-uncached and cached-not-coherent), DXVK takes the uncached one (dxvk_memory.cpp: "likely slow"),
+   and the mapping is write-combined: writes are fast, an ordinary read is 90 to 240 MB/s (a 4 MB texture
+   level: 17 to 45 ms a lock) [verified: a native program reading a locked 4 MB level, Mesa 25.2, DXVK 3.1.1].
+   Streaming loads (MOVNTDQA, SSE4.1) read write-combined memory a cache line at a time: 3 to 5 GB/s on the
+   same memory. On ordinary memory they are plain loads. The fence first: Intel's SDM (MOVNTDQA) asks for one
+   to order streaming loads after writes by other agents, here the GPU. Hosts without SSE4.1 (checked at
+   run time) and other CPUs take memcpy. */
+#if defined(__x86_64__)
+#include <smmintrin.h>
+__attribute__((target("sse4.1"))) static void host_read_stream(uint8_t *d, const uint8_t *s, size_t n)
+{
+    size_t head = (64 - ((uintptr_t)s & 63)) & 63;
+    if (head > n) head = n;
+    _mm_mfence();
+    memcpy(d, s, head);
+    d += head; s += head; n -= head;
+    for (; n >= 64; n -= 64, s += 64, d += 64) {
+        __m128i a = _mm_stream_load_si128((__m128i *)s), b = _mm_stream_load_si128((__m128i *)(s + 16));
+        __m128i e = _mm_stream_load_si128((__m128i *)(s + 32)), f = _mm_stream_load_si128((__m128i *)(s + 48));
+        _mm_storeu_si128((__m128i *)d, a);
+        _mm_storeu_si128((__m128i *)(d + 16), b);
+        _mm_storeu_si128((__m128i *)(d + 32), e);
+        _mm_storeu_si128((__m128i *)(d + 48), f);
+    }
+    memcpy(d, s, n);
+}
+#endif
+static void host_read(void *dst, const void *src, size_t n)
+{
+#if defined(__x86_64__)
+    if (n >= 1024 && __builtin_cpu_supports("sse4.1")) { host_read_stream(dst, src, n); return; }
+#endif
+    memcpy(dst, src, n);
+}
+
 /* ------------------------------------------------------------------ buffer locks */
 static uint32_t buffer_lock(CPU *c, int desc_index_size)
 {
@@ -1298,7 +1335,7 @@ static uint32_t buffer_lock(CPU *c, int desc_index_size)
         return r;
     }
     if ((flags & D3DLOCK_READONLY) && hp != gptr(e->shadow + off))   /* (a port's renderer: the same bytes) */
-        memcpy(gptr(e->shadow + off), hp, len);
+        host_read(gptr(e->shadow + off), hp, len);
     if (e->nlocks < 4)
         e->locks[e->nlocks] = (typeof(e->locks[0])){off, (flags & D3DLOCK_READONLY) ? 0 : len, hp};
     e->nlocks++;
@@ -1438,7 +1475,7 @@ static uint32_t rect_lock(CPU *c, void *self, uint32_t sub, int lock_i, D3DSURFA
     if (!sh) {
         sh = galloc(bytes + 16);
         if (!(flags & D3DLOCK_DISCARD))
-            memcpy(gptr(sh), hl.pBits, bytes);
+            host_read(gptr(sh), hl.pBits, bytes);
         if (keep) {
             Kept *k = malloc(sizeof *k);
             *k = (Kept){NULL, self, sub, sh, bytes};
@@ -1564,7 +1601,7 @@ static uint32_t box_lock(CPU *c, void *self, uint32_t sub, const D3DVOLUME_DESC 
     uint32_t bytes = (uint32_t)hb.SlicePitch * d->Depth;
     uint32_t sh = galloc(bytes + 16);
     if (!(flags & D3DLOCK_DISCARD))
-        memcpy(gptr(sh), hb.pBits, bytes);
+        host_read(gptr(sh), hb.pBits, bytes);
     uint32_t off = 0;
     if (box)
         off = R32(box + 16) * (uint32_t)hb.SlicePitch + (R32(box + 4) / block) * (uint32_t)hb.RowPitch +
