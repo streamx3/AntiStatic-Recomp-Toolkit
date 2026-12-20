@@ -1027,6 +1027,40 @@ void runtime_setup(void)
    THREAD_ATTACH / THREAD_DETACH to every started DLL as threads come and go. */
 static unsigned char module_attached[64];
 
+/* The loader lock (Windows' LdrpLoaderLock): every DllMain and TLS-callback call the loader makes
+   (PROCESS_ATTACH from the start-up and LoadLibrary, THREAD_ATTACH from a new thread's start) runs
+   under one process-wide recursive lock, so they are serialised as Windows documents for DllMain
+   ("access to the entry point is serialized by the system on a process-wide basis"; XP's
+   LdrpInitializeThread holds the lock across a new thread's DLL_THREAD_ATTACH calls). Without it,
+   threads started back to back ran their attach calls at the same time and reached their first own
+   instructions microseconds apart, where on Windows one whole attach phase separates them: two
+   threads of a game that each insert into one unlocked map first thing broke it [verified: a game's
+   two network threads, 28 of 120 boots with the map found broken, 0 of 80 with this; stub game
+   thread_attach_overlap]. It also keeps a new thread from calling THREAD_ATTACH of a DLL whose
+   PROCESS_ATTACH is still running in LoadLibrary. */
+static pthread_mutex_t loader_lock;
+static pthread_once_t loader_lock_once = PTHREAD_ONCE_INIT;
+static void loader_lock_init(void)
+{
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);   /* (a DllMain may LoadLibrary) */
+    pthread_mutex_init(&loader_lock, &a);
+    pthread_mutexattr_destroy(&a);
+}
+static void loader_enter(void)
+{
+    pthread_once(&loader_lock_once, loader_lock_init);
+    if (deterministic) {                /* (--test: the holder may be waiting for its turn: give it) */
+        extern void det_yield(void);
+        while (pthread_mutex_trylock(&loader_lock) != 0)
+            det_yield();
+        return;
+    }
+    pthread_mutex_lock(&loader_lock);
+}
+static void loader_leave(void) { pthread_mutex_unlock(&loader_lock); }
+
 int module_started(const ModuleEntry *m)
 {
     int i = (int)(m - module_table);
@@ -1036,13 +1070,21 @@ int module_started(const ModuleEntry *m)
 void module_attach(const ModuleEntry *m, CPU *c)
 {
     int i = (int)(m - module_table);
-    if (i <= 0 || i >= 64 || module_attached[i] || !m->is_dll)
+    if (i <= 0 || i >= 64 || !m->is_dll)
         return;
+    loader_enter();
+    if (module_attached[i]) {
+        loader_leave();
+        return;
+    }
     module_attached[i] = 1;
     tls_callbacks(c, m, 1);             /* its TLS callbacks first, as Windows */
-    if (!m->entry)
+    if (!m->entry) {
+        loader_leave();
         return;
+    }
     uint32_t r = guest_call(c, m->entry, 3, m->base, 1u, 0u);
+    loader_leave();
     LOG(LOG_ALWAYS, "%s started (%u)", m->name, r);
     if (!r)
         fatal("%s failed to start (its DllMain returned 0)", m->name);
@@ -1060,6 +1102,7 @@ void dlls_attach(CPU *c)
    TLS callbacks (XP's LdrpInitializeThread) */
 void dlls_thread_notify(CPU *c, int reason)
 {
+    loader_enter();
     for (int i = 1; i < module_count && i < 64; i++)
         if (module_attached[i]) {
             tls_callbacks(c, &module_table[i], (uint32_t)reason);
@@ -1067,6 +1110,7 @@ void dlls_thread_notify(CPU *c, int reason)
                 guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
         }
     tls_callbacks(c, &module_table[0], (uint32_t)reason);
+    loader_leave();
 }
 
 /* ------------------------------------------------------------------ main */
@@ -1589,6 +1633,15 @@ int main(int argc, char **argv)
     prof_init();
     if (!cd_dir[0])
         snprintf(cd_dir, sizeof cd_dir, "%s/CD", game_dir);   /* the CD's files (port.h PORT_CD_LABEL) */
+    /* PROCESS START-UP holds the loader lock, as Windows' does: from before anything can make a thread of
+       the program (a port's own threads start in runtime_setup and may make one) until the start-up DLLs
+       are started and the program's TLS callbacks called. A thread made meanwhile (by a DllMain, a TLS
+       callback or a port) begins after that, not before the first DLL or between two of them: "During
+       process startup and DLL initialization routines, new threads can be created, but they do not begin
+       execution until DLL initialization is done for the process" (CreateThread) [verified: stub game
+       startup_thread_after_init; a test program's thread made in a start-up DllMain began before the
+       last start-up DLL was started in 9 of 20 runs without this, in 0 of 300 with it]. */
+    loader_enter();
     runtime_setup();
     logmsg(LOG_ALWAYS, PORT_TITLE " (AntiStatic, %s): %d functions, game folder %s", BUILD_NAME, func_count, game_dir);
 
@@ -1597,6 +1650,7 @@ int main(int argc, char **argv)
     set_current_cpu(c);
     fpu_activate(c);
     dlls_attach(c);
+    loader_leave();
     c->esp -= 4;
     W32(c->esp, SENTINEL);
     /* --fncheck: a spec's `frame 0` checks run here, before the program's entry point (its DLLs

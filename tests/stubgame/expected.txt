@@ -11,7 +11,7 @@ tls_main 4661
 tls_worker 4660
 tls_worker_from_callback 119
 tls_main_zeroed 0
-tls_callbacks_process_thread_detach 111
+tls_callbacks_process_thread_detach 122
 registry_back 4660
 tick_moves 1
 qpc_freq_nonzero 1
@@ -49,6 +49,8 @@ window_first_shown_is_main 1
 window_hidden_main_handed_over 1
 window_after_destroy 1
 window_shown_after_hidden_main 1
+thread_attach_overlap 0
+startup_thread_after_init 1
 thread_stack_reused 1
 thread_tls_fresh 1
 dup_is_new_handle 1
