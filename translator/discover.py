@@ -231,6 +231,7 @@ class Discovery:
         a, steps, byte_tab = i.addr, 0, None
         want = idx
         negated = False                  # `neg reg` before the jump: entries before the table
+        delta = 0                        # inc/dec/add/sub k of the index after its bound compare
         via = None                       # the conditional jump that led here, if the walk took one
         while steps < 12:
             p = self._prev(body_ends, a)
@@ -294,6 +295,10 @@ class Discovery:
                 # reached through `jb`/`jl` (below the value: one fewer case) or the usual `ja` to
                 # the default (up to and including it)
                 n = p.ops[1][1] + (0 if via in ('jb', 'jl') else 1)
+                if delta and not negated and byte_tab is None:
+                    start = table + 4 * delta
+                    self.table_ends.add(start + 4 * n)
+                    return start, n, self._read_table(start, n), 'cmp, index moved by %d' % delta
                 if negated:
                     # index -(n-1)..0: the entries end at the table address
                     start = table - 4 * (n - 1)
@@ -318,8 +323,28 @@ class Discovery:
                     want = _mem_key(p.ops[1])
                     continue
                 if m in ('add', 'sub', 'dec', 'inc', 'and', 'xor'):
+                    if m in ('add', 'sub', 'inc', 'dec') and byte_tab is None and not isinstance(want, tuple):
+                        # (walking back, this is between the bound and the jump: the index the table
+                        # sees is the compared or masked value moved by k, so the entries used start k
+                        # dwords further on. Skipping it read the wrong n entries: a case was missing
+                        # and its value went to the default [verified: self-test case_switch_moved and
+                        # case_switch_moved_mask, which stop at the default without this])
+                        k = 1 if m == 'inc' else -1 if m == 'dec' else \
+                            (p.ops[1][1] if m == 'add' else -p.ops[1][1]) if p.ops[1][0] == 'i' else None
+                        if k is None:
+                            break
+                        k = ((k & 0xffffffff) ^ 0x80000000) - 0x80000000
+                        if not -0x1000 < k < 0x1000:
+                            break
+                        delta += k
+                        continue
                     if m in ('and',) and p.ops[1][0] == 'i':
                         n = p.ops[1][1] + 1
+                        if delta and not negated and byte_tab is None:
+                            # (the masked value moved by k, as after a compare above)
+                            start = table + 4 * delta
+                            self.table_ends.add(start + 4 * n)
+                            return start, n, self._read_table(start, n), 'and mask, index moved by %d' % delta
                         return table, n, self._read_table(table, n), 'and mask'
                     if m == 'xor' and byte_tab is not None:
                         continue

@@ -389,6 +389,42 @@ case_fall_next:
         ret
 1:      mov eax, 2
         ret
+# a switch whose index moves after its bound check (`cmp; ja; inc; jmp [table + idx*4]`, and an `and`
+# mask then `add`): the entries used are the ones after the moved index, not the first n
+case_switch_moved:
+        and eax, 3
+        cmp eax, 3
+        ja 9f
+        inc eax
+        jmp [switch_moved_table + eax * 4]
+1:      mov ecx, 31
+        ret
+2:      mov ecx, 32
+        ret
+4:      mov ecx, 34
+        ret
+9:      mov ecx, 39
+        ret
+        .p2align 2
+switch_moved_table:
+        .long 9b, 1b, 2b, 1b, 4b
+case_switch_moved_mask:
+        and eax, 3
+        add eax, 2
+        jmp [switch_moved_mask_table + eax * 4]
+1:      mov ecx, 41
+        ret
+2:      mov ecx, 42
+        ret
+3:      mov ecx, 43
+        ret
+4:      mov ecx, 44
+        ret
+8:      mov ecx, 48
+        ret
+        .p2align 2
+switch_moved_mask_table:
+        .long 8b, 8b, 1b, 2b, 3b, 4b
 case_switch:
         and eax, 7
         jmp [switch_table + eax * 4]

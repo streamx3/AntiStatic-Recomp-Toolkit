@@ -3,6 +3,17 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A switch whose index moves after its bound check reads the right entries** (translator/discover.py):
+  `cmp idx, n; ja default; inc idx; jmp [table + idx*4]` (or `add`/`sub`/`dec`, or an `and` mask then an
+  `add`) uses the n entries from `table + 4k`, k the move. The bound walk skipped the move and read the
+  first n, so one case was missing and the program stopped at the default ("jump table at X went to Y")
+  when it came. Self-test: `case_switch_moved`, `case_switch_moved_mask` (both stop at the default on
+  v0.2.65). Found in review; Crysis' 16 server DLLs have no such switch.
+- **Regenerate** only if the translation log or table.c shows such a switch (its "how" now reads "index
+  moved by k"); others translate the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
