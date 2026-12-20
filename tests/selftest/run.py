@@ -24,6 +24,7 @@ SCRATCH, SCRATCH_SIZE = 0x10000000, 0x1000
 STACK, STACK_SIZE = 0x20000000, 0x10000
 STACK_TOP = STACK + 0xf000
 SENTINEL = 0x7efe0000
+GDT = 0x30000000                                    # (the emulator's descriptor table)
 RESULTS = 0xf00
 ALL_FLAGS = 0x8d5
 REGS = ['eax', 'ecx', 'edx', 'ebx', 'esp', 'ebp', 'esi', 'edi']
@@ -163,6 +164,19 @@ def run_unicorn(image, fn, regs, scratch):
     uc.mem_map(STACK, STACK_SIZE)
     uc.reg_write(X.UC_X86_REG_CR0, (uc.reg_read(X.UC_X86_REG_CR0) & ~0x4) | 0x2)   # FPU, no EM
     uc.reg_write(X.UC_X86_REG_CR4, uc.reg_read(X.UC_X86_REG_CR4) | 0x600)           # SSE on
+    # the data selectors a WoW64 program sees (ds/es/gs 0x2b, fs 0x53: codegen.py SELECTORS), from a
+    # small GDT of flat segments. cs 0x23 and ss 0x2b cannot be loaded at the emulator's CPL 0 [verified:
+    # Unicorn refuses both], so ss gets 0x30, a 32-bit DPL 0 stack (with a GDT loaded and no such ss,
+    # the emulator's pushes went to a 16-bit stack)
+    gdt = bytearray(0x58)
+    for sel in (0x2b, 0x53):
+        struct.pack_into('<HHBBBB', gdt, sel & ~7, 0xffff, 0, 0, 0xf3, 0xcf, 0)
+    struct.pack_into('<HHBBBB', gdt, 0x30, 0xffff, 0, 0, 0x93, 0xcf, 0)   # ss: a 32-bit DPL 0 stack
+    uc.mem_map(GDT, 0x1000)
+    uc.mem_write(GDT, bytes(gdt))
+    uc.reg_write(X.UC_X86_REG_GDTR, (0, GDT, len(gdt) - 1, 0))
+    for r, sel in (('SS', 0x30), ('DS', 0x2b), ('ES', 0x2b), ('FS', 0x53), ('GS', 0x2b)):
+        uc.reg_write(getattr(X, 'UC_X86_REG_' + r), sel)
     uc.reg_write(X.UC_X86_REG_EFLAGS, 0x202)
     uc.reg_write(X.UC_X86_REG_FPCW, 0x37f)                                         # as FNINIT
     uc.reg_write(X.UC_X86_REG_MXCSR, 0x1f80)

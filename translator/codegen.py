@@ -31,6 +31,9 @@ CMOV = {'cmov' + k: k for k in CC_USES}
 FCMOV = {'fcmovb': 'b', 'fcmove': 'e', 'fcmovbe': 'be', 'fcmovu': 'p',
          'fcmovnb': 'ae', 'fcmovne': 'ne', 'fcmovnbe': 'a', 'fcmovnu': 'np'}
 FCOMI = {'fcomi', 'fucomi', 'fcomip', 'fucomip', 'fcompi', 'fucompi'}
+# the selectors a 32-bit program sees on 64-bit Windows (WoW64, also under XP compatibility mode): flat
+# segments, fs the thread's TEB
+SELECTORS = {'cs': 0x23, 'ds': 0x2b, 'es': 0x2b, 'ss': 0x2b, 'fs': 0x53, 'gs': 0x2b}
 
 ARITH = {'add', 'sub', 'adc', 'sbb', 'and', 'or', 'xor', 'cmp', 'test'}
 SHIFTS = {'shl', 'sal', 'shr', 'sar', 'rol', 'ror', 'rcl', 'rcr'}
@@ -924,10 +927,14 @@ class FuncGen:
         E = self.emit
         if m in ('nop', 'wait', 'fwait'):
             return False
-        if m == 'mov' and any(o[0] == 'r' and o[1] in ('ds', 'es') for o in ops):
-            if ops[1][0] == 'r' and ops[1][1] in ('ds', 'es'):
-                E(self.wr(ops[0], '0x23u'))     # the flat data selector Windows gives a program
-            return False                        # loading es: segments are flat
+        if m == 'mov' and ops[1][0] == 'r' and ops[1][1] in SELECTORS:
+            # mov r/m16, sreg (MSVC's context capture, __report_gsfailure): the WoW64 selector. A memory
+            # store is always 16 bits; a 32-bit register gets it zero-extended (P6 and later)
+            d = ops[0]
+            E(self.wr(('m', 2) + tuple(d[2:]) if d[0] == 'm' else d, hx(SELECTORS[ops[1][1]])))
+            return False
+        if m == 'mov' and ops[0][0] == 'r' and ops[0][1] in ('ds', 'es'):
+            return False                        # loading ds / es: segments are flat
         if m == 'mov':
             E(self.wr(ops[0], self.rd(ops[1])))
             return False

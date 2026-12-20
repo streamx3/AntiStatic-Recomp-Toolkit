@@ -98,10 +98,12 @@ def is_weird(i):
     if m.startswith('p') and m not in ('push', 'pop', 'pushal', 'popal', 'pushaw', 'popaw', 'pushfd',
                                        'popfd', 'pause') and m not in simd.MNEMONICS and m not in MMX:
         return True                      # other MMX / 3DNow!: never run (the CPU the program sees has none)
-    for op in i.ops:
+    for k, op in enumerate(i.ops):
         if op[0] == 'r' and op[1] in ('cs', 'ds', 'es', 'ss', 'fs', 'gs', 'cr0', 'dr0'):
             if m == 'mov' and op[1] in ('ds', 'es'):
                 continue                 # flat segments: reading ds, or loading es with it
+            if m == 'mov' and k == 1 and op[1] in ('cs', 'ss', 'fs', 'gs'):
+                continue                 # storing a selector (MSVC context capture, __report_gsfailure)
             return True
         if op[0] == 'm' and op[2] not in (None, 'fs', 'ds', 'ss', 'es'):
             return True

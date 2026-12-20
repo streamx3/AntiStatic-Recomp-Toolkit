@@ -3,6 +3,19 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **`mov r/m16, sreg` is translated for every segment register** (translator/codegen.py, discover.py): the
+  selectors a 32-bit program sees on 64-bit Windows (WoW64, which is also where XP compatibility mode runs
+  it): cs 0x23, ds/es/ss/gs 0x2b, fs 0x53 (`SELECTORS`). A store to memory is always 16 bits; a 32-bit
+  register gets the selector zero-extended. Storing cs/ss/fs/gs was untranslated, and discovery turned away
+  every function holding one: MSVC's context capture and `__report_gsfailure` (one in each of Crysis' 11
+  DLLs, found only through pointers). **Changed:** `mov r, ds/es` gives 0x2b, not 0x23 (0x23 is 32-bit
+  Windows' data selector; WoW64's is 0x2b). The self-test gives the emulator these selectors (run.py: a
+  small GDT). Self-test: `case_sreg_store`.
+- **Regenerate**: a program that stores a segment register (MSVC's `/GS` runtime does); a program that
+  reads ds/es now gets 0x2b.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

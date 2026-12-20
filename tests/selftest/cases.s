@@ -306,6 +306,21 @@ case_lahf:
         clc
         FL 16
         ret
+# segment-register stores: the selectors of a WoW64 program (ds/es/gs 0x2b, fs 0x53), to memory
+# (absolute and indexed: always 16 bits) and to 32- and 16-bit registers. cs and ss are left out: the
+# emulator cannot hold the program's values at its CPL 0 (run.py); they come from the same table
+case_sreg_store:
+        mov word ptr [R + 0], ds
+        mov word ptr [R + 4], es
+        mov word ptr [R + 8], fs
+        mov word ptr [R + 12], gs
+        and esi, 7
+        mov word ptr [esi * 4 + R + 16], ds
+        mov eax, ds
+        mov bx, fs
+        mov ecx, gs
+        mov dx, es
+        ret
 
 # ---------------------------------------------------------------- string instructions
 case_strings:
