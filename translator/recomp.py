@@ -126,27 +126,40 @@ LONGJMP_NAMES = {'longjmp'}
 
 
 def frame_switch_jumps(funcs):
-    """`jmp reg` within six instructions after both `mov esp, X` (X not ebp: an epilogue's
-    `mov esp, ebp; pop ebp` restores the caller's own frame) and `mov ebp, Y` (not a pop)."""
+    """`jmp reg` or `jmp [mem]` within six instructions after both `mov esp, X` (X not ebp: an
+    epilogue's `mov esp, ebp; pop ebp` restores the caller's own frame) and a load of ebp (`mov
+    ebp, Y`, not a pop, or `lea ebp, [r + d]` with r not esp/ebp: Wine's continue_after_catch
+    `mov esp, [edx-4]; lea ebp, [edx+0xc]; jmp eax`; Wine's __wine_longjmp ends `mov esp, [ecx+0x10];
+    add esp, 4; jmp [ecx+0x14]`); and `jmp [esp + k]` right after `mov ebp, Y` (Wine's jump into an
+    __except block, `mov ebp, [esp+8]; jmp [esp+4]`: the block loads esp itself). [verified: in Wine's
+    msvcr80 these are its three continuation jumps, found with no NONLOCAL_JUMPS; over the 53,168
+    functions of a large MSVC game this finds the same 2 jumps as the esp/ebp-mov rule alone]"""
     out = set()
     for f in funcs.values():
         addrs = sorted(f.insns)
         for n, a in enumerate(addrs):
             i = f.insns[a]
-            if i.mn != 'jmp' or not i.ops or i.ops[0][0] != 'r':
+            if i.mn != 'jmp' or not i.ops or i.ops[0][0] not in ('r', 'm'):
                 continue
+            op = i.ops[0]
+            if op[0] == 'm' and (op[3] is None and op[4] is None or a in f.jtables):
+                continue                 # (an import's or a switch's jump)
             sp = bp = False
             for b in addrs[max(0, n - 6):n]:
                 j = f.insns[b]
-                if j.mn != 'mov' or len(j.ops) != 2 or j.ops[0][0] != 'r':
+                if j.mn not in ('mov', 'lea') or len(j.ops) != 2 or j.ops[0][0] != 'r':
                     continue
                 src = j.ops[1]
-                if j.ops[0][1] == 'esp' and not (src[0] == 'r' and src[1] == 'ebp'):
+                if j.mn == 'mov' and j.ops[0][1] == 'esp' and not (src[0] == 'r' and src[1] == 'ebp'):
                     sp = True
-                elif j.ops[0][1] == 'ebp':
+                elif j.ops[0][1] == 'ebp' and (j.mn == 'mov' or src[3] not in (None, 'esp', 'ebp')):
                     bp = True
             if sp and bp:
                 out.add(a)
+            elif op[0] == 'm' and op[3] == 'esp' and op[4] is None and n > 0:
+                j = f.insns[addrs[n - 1]]
+                if j.mn == 'mov' and len(j.ops) == 2 and j.ops[0] == ('r', 'ebp', 4) and j.next == a:
+                    out.add(a)
     return out
 
 

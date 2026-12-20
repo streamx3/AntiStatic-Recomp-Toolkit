@@ -19,6 +19,7 @@ maths 6d3fb096
 mix 771ab9a8
 setjmp_imported 7241
 setjmp_own 1241
+longjmp_wine_shape 4669
 eh_cxx_catch_resumes 4177
 eh_seh4_except_resumes 8290
 eh_cxx3_catch_resumes 12401

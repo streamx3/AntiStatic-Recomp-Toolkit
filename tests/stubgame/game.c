@@ -137,6 +137,29 @@ static __attribute__((noinline)) unsigned setjmp_test(int own)
     return (unsigned)r * 1000 + passes * 100 + (unsigned)keep + (unsigned)unwound;
 }
 
+/* A longjmp in Wine's msvcr80 shape (__wine_longjmp): its last jump goes through memory, `mov ebp, [ecx];
+   ...; mov esp, [ecx+16]; add esp, 4; jmp [ecx+20]`, and the build config does not list it (LONGJMP): the
+   translator has to find it by shape. Its caller keeps a value on the stack across my_setjmp, so it has to
+   resume with the stack pointer the setjmp saved. */
+jb_t wine_jb;
+unsigned __cdecl wine_sj_test(void);
+__asm__(".intel_syntax noprefix\n"
+        ".text\n"
+        ".globl _wine_sj_test\n_wine_sj_test:\n"
+        "  push ebx\n  push esi\n  push edi\n  push ebp\n  push 0x1234\n"
+        "  .byte 0x68\n  .long _wine_jb\n  call _my_setjmp\n  add esp, 4\n"
+        "  test eax, eax\n  jnz 1f\n"
+        "  push 9\n  .byte 0x68\n  .long _wine_jb\n  call _wine_lj_deep\n  add esp, 8\n"
+        "1:\n  add eax, dword ptr [esp]\n  add esp, 4\n  pop ebp\n  pop edi\n  pop esi\n  pop ebx\n  ret\n"
+        "_wine_lj_deep:\n  push ebp\n  mov ebp, esp\n  sub esp, 0x40\n"
+        "  push dword ptr [ebp+0xc]\n  push dword ptr [ebp+8]\n  call _wine_longjmp\n"
+        "  mov esp, ebp\n  pop ebp\n  ret\n"
+        "_wine_longjmp:\n  mov ecx, dword ptr [esp+4]\n  mov eax, dword ptr [esp+8]\n"
+        "  cmp eax, 1\n  adc eax, 0\n"
+        "  mov ebp, dword ptr [ecx]\n  mov ebx, dword ptr [ecx+4]\n  mov edi, dword ptr [ecx+8]\n"
+        "  mov esi, dword ptr [ecx+12]\n  mov esp, dword ptr [ecx+16]\n  add esp, 4\n  jmp dword ptr [ecx+20]\n"
+        ".att_syntax\n");
+
 /* EXCEPTIONS AS VISUAL C++ 2008 HAS THEM (Nitronic Rush's MSVCR90), hand-written because this stub
    isn't built by MSVC. eh_cxx: a function with a try block (FuncInfo magic 0x19930522, its
    __ehhandler stub, a catch(...) funclet returning the place to go on at); the handler (the FuncInfo in eax, as
@@ -496,6 +519,7 @@ void __stdcall start(void)
     put("mix "); put_hex(stub_mix(0x12345678u, 0xcafef00du)); put("\n");
     line("setjmp_imported", setjmp_test(0));
     line("setjmp_own", setjmp_test(1));
+    line("longjmp_wine_shape", wine_sj_test());
     line("eh_cxx_catch_resumes", eh_cxx());
     line("eh_seh4_except_resumes", eh_seh4());
     line("eh_cxx3_catch_resumes", eh_cxx3());

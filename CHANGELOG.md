@@ -3,6 +3,22 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **Wine's msvcr80 continuation jumps are found by shape** (translator/recomp.py `frame_switch_jumps`): a
+  `lea ebp, [r + d]` counts as the ebp load, a jump through memory (not an import's or a switch's) counts as
+  the jump, and `mov ebp, X; jmp [esp + k]` (its jump into an `__except` block) is one too. So Wine's
+  `continue_after_catch` (`mov esp, [edx-4]; lea ebp, [edx+0xc]; jmp eax`), `__wine_longjmp` (`...; jmp
+  [ecx+0x14]`) and the `__except` entry resume the function that holds the place, with no `NONLOCAL_JUMPS`.
+  Before, a catch through Wine's msvcr80 stopped the program, and its `longjmp` went on through the icall
+  fallback with esp read from the wrong slot (it worked only when the code reloaded esp from ebp at once).
+  docs/BUILD-CONFIG.md says so under `NONLOCAL_JUMPS`. Stub game: `longjmp_wine_shape`, a longjmp in
+  `__wine_longjmp`'s shape that `LONGJMP` does not list (on v0.2.65 it resumes with a wrong stack pointer
+  and crashes). Also checked with C++ throw/catch and setjmp/longjmp guests on Wine's msvcr80 itself
+  (outside the toolkit); MSVC-built programs: the same jumps as before (a large game's 16 DLLs).
+- **Regenerate**: a program that translates Wine's msvcr80 (or code with the same shapes); others translate
+  the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
