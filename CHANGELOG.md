@@ -17,6 +17,17 @@ C changes).
   turn on (det_yield). Stub game: `thread_attach_overlap` (four threads started at once; 1 on v0.2.65),
   `startup_thread_after_init` (a thread made by the program's TLS callback at start-up; 0 on v0.2.65).
 - No regenerate (the runtime only). Timing only: what a thread does is unchanged.
+- **Console control handlers run** (runtime/win32/kernel32x.c, sync.c): SetConsoleCtrlHandler keeps a list
+  (and `NULL, TRUE` ignores CTRL_C), and a control event runs the handlers on a new thread of the program, last
+  registered first, until one returns TRUE; otherwise, and always for CTRL_CLOSE_EVENT, ExitProcess
+  (STATUS_CONTROL_C_EXIT), as Windows' CtrlRoutine. **`console_ctrl_event(ev)`** (runtime.h) raises one: a
+  port can call it from its SIGINT / SIGTERM handler so the program shuts down as on Windows (Crysis' dedicated
+  server's C runtime registers a handler); **GenerateConsoleCtrlEvent** raises CTRL_C / CTRL_BREAK from the
+  program. SetConsoleCtrlHandler said yes and kept nothing. The event's thread is an ordinary thread of the
+  program (DLL_THREAD_ATTACH, turns under `--test`). Stub game: `console_ctrl_handlers` (GenerateConsoleCtrlEvent
+  did not exist on v0.2.65).
+- No regenerate (the runtime only). Nothing changes for a program that registers no handler and raises no
+  event; the runtime itself still raises none on a signal.
 
 ## v0.2.65 (2026-11-30)
 

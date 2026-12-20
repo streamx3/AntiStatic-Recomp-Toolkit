@@ -704,7 +704,73 @@ API(KERNEL32, GetConsoleCP, 0) { return 437; }
 API(KERNEL32, GetConsoleOutputCP, 0) { return 437; }
 API(KERNEL32, GetConsoleMode, 2) { set_last_error(6); return 0; }
 API(KERNEL32, SetConsoleMode, 2) { set_last_error(6); return 0; }
-API(KERNEL32, SetConsoleCtrlHandler, 2) { return 1; }
+/* Console control handlers (SetConsoleCtrlHandler): a list; when a control event comes (sync.c
+   console_ctrl_event: GenerateConsoleCtrlEvent below, or a port's SIGINT / SIGTERM) they run on a new
+   thread of the program, last registered first, until one returns TRUE, as Windows' CtrlRoutine runs
+   them; SetConsoleCtrlHandler(NULL, TRUE) makes CTRL_C_EVENT ignored. It only said yes before, and no
+   handler ever ran [verified: stub game console_ctrl_handlers; a game server's C runtime registers
+   one and runs it on Ctrl+C]. */
+static uint32_t ctrl_handlers[64];
+static int nctrl_handlers, ctrl_c_ignored;
+static pthread_mutex_t ctrl_lock = PTHREAD_MUTEX_INITIALIZER;
+API(KERNEL32, SetConsoleCtrlHandler, 2)
+{
+    uint32_t fn = ARG(0), add = ARG(1);
+    int ok = 1;
+    pthread_mutex_lock(&ctrl_lock);
+    if (!fn)
+        ctrl_c_ignored = add != 0;
+    else if (add) {
+        if (nctrl_handlers < 64)
+            ctrl_handlers[nctrl_handlers++] = fn;
+        else
+            ok = 0, set_last_error(8);
+    } else {
+        int i = nctrl_handlers - 1;
+        while (i >= 0 && ctrl_handlers[i] != fn) i--;
+        if (i < 0)
+            ok = 0, set_last_error(87);
+        else {
+            memmove(&ctrl_handlers[i], &ctrl_handlers[i + 1], (size_t)(nctrl_handlers - i - 1) * 4);
+            nctrl_handlers--;
+        }
+    }
+    pthread_mutex_unlock(&ctrl_lock);
+    LOG(LOG_API, "SetConsoleCtrlHandler(%08x, %u) from %08x -> %d", fn, add, R32(c->esp), ok);
+    return ok;
+}
+/* the handlers for event `ev` on thread c, last registered first: 1 when one returned TRUE */
+int console_ctrl_dispatch(CPU *c, uint32_t ev)
+{
+    pthread_mutex_lock(&ctrl_lock);
+    int ignored = ev == 0 && ctrl_c_ignored;
+    pthread_mutex_unlock(&ctrl_lock);
+    if (ignored)
+        return 1;
+    for (int i = 63; i >= 0; i--) {
+        pthread_mutex_lock(&ctrl_lock);
+        uint32_t fn = i < nctrl_handlers ? ctrl_handlers[i] : 0;
+        pthread_mutex_unlock(&ctrl_lock);
+        if (!fn)
+            continue;
+        uint32_t r = guest_call(c, fn, 1, ev);
+        LOG(LOG_ALWAYS, "console control handler %08x(%u) -> %u", fn, ev, r);
+        if (r)
+            return 1;
+    }
+    return 0;
+}
+/* GenerateConsoleCtrlEvent(event, process group): the program is its console's one process, so the event
+   comes to it (CTRL_C_EVENT or CTRL_BREAK_EVENT only, as on Windows) */
+API(KERNEL32, GenerateConsoleCtrlEvent, 2)
+{
+    if (ARG(0) > 1) {
+        set_last_error(87);
+        return 0;
+    }
+    console_ctrl_event(ARG(0));
+    return 1;
+}
 API(KERNEL32, GetNumberOfConsoleInputEvents, 2) { set_last_error(6); return 0; }
 API(KERNEL32, PeekConsoleInputA, 4) { set_last_error(6); return 0; }
 API(KERNEL32, ReadConsoleInputA, 4) { set_last_error(6); return 0; }
