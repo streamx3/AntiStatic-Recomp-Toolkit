@@ -41,7 +41,8 @@ python3 tests/selftest/run.py          # or: make selftest; more inputs: make se
 
 Needs gcc, binutils and Python 3 with `capstone` and `unicorn`. It must exit 0.
 
-If you change controllers or the frame pacer, also run `make padtest` or `make pacingtest`.
+If you change controllers or the frame pacer, also run `make padtest` or `make pacingtest`; if you
+change the translation of locked instructions, `make locktest`.
 
 In the pull request, say what changed, why, and how it was checked. If the change alters the
 generated C or can move a port's `--test` hashes, say so: it goes in CHANGELOG.md, so ports know

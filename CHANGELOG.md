@@ -3,6 +3,19 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **A locked read-modify-write on memory is atomic** (translator/codegen.py): `lock add/sub/adc/sbb/and/or/
+  xor`, `lock inc/dec/not/neg` and `lock bts/btr/btc` on memory are one `__atomic_fetch_<op>` (neg: a
+  compare-exchange loop) with the unlocked form's result and flags. The prefix was dropped, so two threads
+  updating one word (reference counts, spin locks, counters) could lose an update. **`make locktest`**
+  (new, tests/locktest) runs every locked form from four threads at once on shared words: exact with this,
+  while on v0.2.65 about 70% of the updates are lost. Self-test: 22 new cases (`case_lock_*`,
+  `case_bt_reg_mem_far`, `case_xadd_cmpxchg_narrow`) for the results and flags. xadd, cmpxchg and xchg are
+  unchanged. Found in Crysis' engine DLLs (725 `lock add` sites).
+- **Regenerate**: a program with a locked read-modify-write on memory (most multi-threaded ones); others
+  translate the same.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

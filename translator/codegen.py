@@ -41,6 +41,7 @@ MASK = {1: '0xffu', 2: '0xffffu', 4: '0xffffffffu'}
 SIGN = {1: '0x80u', 2: '0x8000u', 4: '0x80000000u'}
 STYPE = {1: 'int8_t', 2: 'int16_t', 4: 'int32_t'}
 BITS = {1: 8, 2: 16, 4: 32}
+UTYPE = {1: 'uint8_t', 2: 'uint16_t', 4: 'uint32_t'}
 
 
 def split_prefix(mn):
@@ -1196,6 +1197,8 @@ class FuncGen:
         E = self.emit
         M = MASK[n]
         writes = m not in ('cmp', 'test')
+        if writes and dst[0] == 'm' and split_prefix(i.mn)[0] == 'lock':
+            return self.locked_arith(i, m)
         if dst[0] == 'm':
             E('{ uint32_t ea = %s;' % self.ea(dst))
             dea = 'ea'
@@ -1228,11 +1231,74 @@ class FuncGen:
         E('}')
         return False
 
+    def locked_arith(self, i, m):
+        """lock add/sub/adc/sbb/and/or/xor m, r/imm: one atomic read-modify-write of the memory
+        operand, as the CPU makes it. (The prefix used to be dropped, and another thread's update
+        between the read and the write was lost [verified: tests/locktest, 4 threads x 1,000,000
+        passes: every count exact with this; without it 1.1 to 1.3 million of 4 million locked adds
+        counted].) A fetch-and-op returns the old value d, so r and the flags are exactly the
+        unlocked form's: adc/sbb fetch-add/sub s + ci, which is the same sum modulo 2^n. The operand
+        is reached directly (GP), as xadd/cmpxchg reach theirs: no W32T hook on these stores. An x86
+        host keeps a misaligned operand atomic too; an AArch64 host may not [guess: Arm's alignment
+        rules, not run here]."""
+        dst, src = i.ops
+        n = self.opsize(dst)
+        E = self.emit
+        M, T = MASK[n], UTYPE[n]
+        E('{ uint32_t ea = %s;' % self.ea(dst))
+        sv = self.rd(src)
+        if src[0] == 'i':
+            v = src[1] & ((1 << (8 * n)) - 1)
+            rc = self.prog.const_at(i.addr, v) if n < 4 else None
+            sv = self.imm(src[1]) if n == 4 else '(rc_%s & 0x%xu)' % (rc, (1 << (8 * n)) - 1) if rc else hx(v)
+        E('    uint32_t s = %s;' % sv)
+        ci = None
+        if m in ('adc', 'sbb'):
+            p = self.fused.get(i.addr)
+            civ = fused_cond(p[0], p[1], 'b') if p else 'cf'
+            E('    uint32_t ci = %s;' % civ)
+            ci = 'ci'
+        fn, arg = {'add': ('add', 's'), 'sub': ('sub', 's'), 'adc': ('add', 's + ci'), 'sbb': ('sub', 's + ci'),
+                   'and': ('and', 's'), 'or': ('or', 's'), 'xor': ('xor', 's')}[m]
+        E('    uint32_t d = __atomic_fetch_%s((%s *)GP(ea), (%s)(%s), __ATOMIC_SEQ_CST);' % (fn, T, T, arg))
+        op = {'add': 'd + s', 'sub': 'd - s', 'and': 'd & s', 'or': 'd | s',
+              'xor': 'd ^ s', 'adc': 'd + s + ci', 'sbb': 'd - s - ci'}[m]
+        E('    uint32_t r = %s; (void)r;' % (op if n == 4 else '(%s) & %s' % (op, M)))
+        kind = {'add': 'add', 'sub': 'sub', 'adc': 'adc', 'sbb': 'sbb'}.get(m, 'logic')
+        self.set_flags(i, kind, n, 'd', 's', 'r', ci)
+        E('}')
+        return False
+
+    def locked_unary(self, i, m):
+        """lock inc/dec/not/neg m: atomic (inc/dec/not as fetch-and-op, neg as a compare-exchange
+        loop), with the unlocked form's result and flags"""
+        dst = i.ops[0]
+        n = self.opsize(dst)
+        E = self.emit
+        M, T = MASK[n], UTYPE[n]
+        E('{ uint32_t ea = %s;' % self.ea(dst))
+        if m == 'not':
+            E('    (void)__atomic_fetch_xor((%s *)GP(ea), (%s)%s, __ATOMIC_SEQ_CST);' % (T, T, M))
+            E('}')
+            return False
+        if m == 'neg':
+            E('    %s *p = (%s *)GP(ea); %s o = __atomic_load_n(p, __ATOMIC_RELAXED);' % (T, T, T))
+            E('    while (!__atomic_compare_exchange_n(p, &o, (%s)(0u - o), 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {}' % T)
+            E('    uint32_t d = 0, s = o, r = (0u - s) & %s; (void)r;' % M)
+        else:
+            E('    uint32_t d = __atomic_fetch_%s((%s *)GP(ea), (%s)1, __ATOMIC_SEQ_CST), s = 1, r = (d %s 1) & %s; (void)r;' % (
+                'add' if m == 'inc' else 'sub', T, T, '+' if m == 'inc' else '-', M))
+        self.set_flags(i, m, n, 'd', 's', 'r')
+        E('}')
+        return False
+
     def unary(self, i, m):
         dst = i.ops[0]
         n = self.opsize(dst)
         E = self.emit
         M = MASK[n]
+        if dst[0] == 'm' and split_prefix(i.mn)[0] == 'lock':
+            return self.locked_unary(i, m)
         if dst[0] == 'm':
             E('{ uint32_t ea = %s;' % self.ea(dst))
             dea = 'ea'
@@ -1403,6 +1469,14 @@ class FuncGen:
         else:
             E('{ uint32_t b = %s & 31;%s' % (self.rd(o), ' uint32_t ea = %s;' % self.ea(d) if d[0] == 'm' else ''))
             dea = 'ea' if d[0] == 'm' else None
+        if m != 'bt' and d[0] == 'm' and split_prefix(i.mn)[0] == 'lock':
+            # lock bts/btr/btc m: one atomic fetch-or/and/xor of the dword holding the bit
+            fn, arg = {'bts': ('or', '1u << b'), 'btr': ('and', '~(1u << b)'), 'btc': ('xor', '1u << b')}[m]
+            E('    uint32_t v = __atomic_fetch_%s((uint32_t *)GP(ea), %s, __ATOMIC_SEQ_CST); (void)v;' % (fn, arg))
+            if self.live_out_defs.get(i.addr, 0) & CF:
+                E('    cf = (v >> b) & 1;')
+            E('}')
+            return False
         E('    uint32_t v = %s;' % self.rd(d, dea))
         if self.live_out_defs.get(i.addr, 0) & CF:
             E('    cf = (v >> b) & 1;')

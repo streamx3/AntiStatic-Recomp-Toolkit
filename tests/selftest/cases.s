@@ -244,6 +244,395 @@ case_xadd:
         cmpxchg esi, edi
         FL 12
         ret
+# locked read-modify-write on memory: one atomic operation, with the unlocked form's result and flags
+case_lock_arith:
+        lock add dword ptr [S + 0x00], eax
+        FL 0
+        lock sub dword ptr [S + 0x04], 0x12345
+        FL 4
+        cmp eax, ebx
+        lock adc dword ptr [S + 0x08], ecx
+        FL 8
+        cmp ecx, edx
+        lock sbb dword ptr [S + 0x0c], esi
+        FL 12
+        lock add byte ptr [S + 0x10], dl
+        FL 16
+        lock sub word ptr [S + 0x12], si
+        FL 20
+        cmp esi, eax
+        lock adc word ptr [S + 0x14], 0x7fff
+        FL 24
+        cmp edi, eax
+        lock sbb byte ptr [S + 0x17], bh
+        FL 28
+        lock add dword ptr [S + 0x18], -1
+        FL 32
+        stc
+        lock adc dword ptr [S + 0x1c], -1
+        FL 36
+        stc
+        lock sbb byte ptr [S + 0x21], 0xff
+        FL 40
+        ret
+# mask 0x8c5
+case_lock_logic:
+        lock and dword ptr [S + 0x00], eax
+        FL 0
+        lock or dword ptr [S + 0x04], 0x80000001
+        FL 4
+        lock xor dword ptr [S + 0x08], ecx
+        FL 8
+        lock and byte ptr [S + 0x0c], dl
+        FL 12
+        lock or word ptr [S + 0x0e], si
+        FL 16
+        lock xor word ptr [S + 0x10], 0x8000
+        FL 20
+        lock xor byte ptr [S + 0x13], 0xff
+        FL 24
+        ret
+case_lock_unary:
+        lock inc dword ptr [S + 0x00]
+        FL 0
+        lock dec dword ptr [S + 0x04]
+        FL 4
+        lock not dword ptr [S + 0x0c]
+        lock inc byte ptr [S + 0x10]
+        FL 12
+        lock dec word ptr [S + 0x12]
+        FL 16
+        lock not byte ptr [S + 0x18]
+        lock not word ptr [S + 0x1a]
+        mov dword ptr [S + 0x1c], 0x7fffffff
+        lock inc dword ptr [S + 0x1c]
+        FL 28
+        mov dword ptr [S + 0x20], 0
+        lock dec dword ptr [S + 0x20]
+        FL 32
+        ret
+# lock neg: CF, AF and OF are compared, and the result in memory in full. Unicorn computes ZF, SF and
+# PF of a locked neg from the old value [verified: a Unicorn probe, its flags differ from its own
+# unlocked neg on 200 of 200 random inputs]. The translation takes them from the unlocked neg's flag
+# code (case_incdec) [verified: translated lock neg against translated neg at 8, 16 and 32 bits on
+# 100,000 values, 0 and the sign bits among them: no difference; a test outside the toolkit]
+# mask 0x811
+case_lock_neg:
+        lock neg dword ptr [S + 0x08]
+        FL 0
+        lock neg byte ptr [S + 0x15]
+        FL 4
+        lock neg word ptr [S + 0x16]
+        FL 8
+        mov dword ptr [S + 0x24], 0x80000000
+        lock neg dword ptr [S + 0x24]
+        FL 12
+        mov dword ptr [S + 0x28], 0
+        lock neg dword ptr [S + 0x28]
+        FL 16
+        ret
+# mask 0x811
+case_lock_neg_edges:
+        mov dword ptr [S + 0x880], 0
+        lock neg dword ptr [S + 0x880]
+        FL 0
+        mov dword ptr [S + 0x884], 0x80000000
+        lock neg dword ptr [S + 0x884]
+        FL 4
+        mov word ptr [S + 0x888], 0x8000
+        lock neg word ptr [S + 0x888]
+        FL 8
+        mov byte ptr [S + 0x88a], 0x80
+        lock neg byte ptr [S + 0x88a]
+        FL 12
+        mov byte ptr [S + 0x88b], 0x10
+        lock neg byte ptr [S + 0x88b]
+        FL 16
+        ret
+# mask 0x1
+case_lock_bt:
+        lock bts dword ptr [S + 0x00], 5
+        FL 0
+        lock btr dword ptr [S + 0x04], 31
+        FL 4
+        lock btc dword ptr [S + 0x08], 0
+        FL 8
+        mov ecx, eax
+        and ecx, 0x7f
+        lock bts dword ptr [S + 0x10], ecx
+        FL 12
+        mov edx, ebx
+        and edx, 0xff
+        sub edx, 0x40
+        lock btr dword ptr [S + 0x40], edx
+        FL 16
+        mov esi, edi
+        and esi, 0x3f
+        lock btc dword ptr [S + 0x20], esi
+        FL 20
+        ret
+# lock bts/btr/btc with a register bit index far outside the operand: the dword at
+# base + 4 * (index >> 5), signed. The scratch is one page, so each base register is chosen to land
+# the dword in it
+# mask 0x1
+case_lock_bt_huge_pos:
+        mov ecx, 0x7fffffe5             # bit 5 of the dword at base + 0x0ffffffc
+        mov ebx, 0x10000800 - 0x0ffffffc
+        lock bts dword ptr [ebx], ecx
+        FL 0
+        mov ecx, 0x7fffffff             # bit 31 of the dword at base + 0x0ffffffc
+        mov ebx, 0x10000804 - 0x0ffffffc
+        lock btr dword ptr [ebx], ecx
+        FL 4
+        mov ecx, 0x40000020             # bit 0 of base + 0x08000004
+        mov ebx, 0x10000808 - 0x08000004
+        lock btc dword ptr [ebx], ecx
+        FL 8
+        ret
+# mask 0x1
+case_lock_bt_huge_neg:
+        mov ecx, 0x80000003             # -2^31 + 3: the dword at base - 0x10000000, bit 3
+        mov ebx, 0x20000810
+        lock bts dword ptr [ebx], ecx
+        FL 0
+        mov ecx, 0xffffffff             # -1: bit 31 of the dword at base - 4
+        mov ebx, 0x10000818
+        lock btr dword ptr [ebx], ecx
+        FL 4
+        mov ecx, 0xffffffe0             # -32: bit 0 of the dword at base - 4
+        mov ebx, 0x10000820
+        lock btc dword ptr [ebx], ecx
+        FL 8
+        mov ecx, 0xfffff001             # -4095: the dword at base - 512, bit 1
+        mov ebx, 0x10000a20
+        lock bts dword ptr [ebx], ecx
+        FL 12
+        ret
+# the bit index register is also the address's index; SIB with base and displacement
+# mask 0x1
+case_lock_bt_sib_samereg:
+        mov esi, eax
+        and esi, 0x3f
+        sub esi, 0x20                   # -32..31
+        mov edi, 0x10000800
+        lock bts dword ptr [edi + esi * 4 + 0x40], esi
+        FL 0
+        lock btc dword ptr [edi + esi * 4 - 0x40], esi
+        FL 4
+        mov edx, ebx
+        and edx, 0x1ff
+        sub edx, 0x100
+        lock btr dword ptr [0x10000900 + edx * 2], edx
+        FL 8
+        ret
+# immediate bit offsets past 31 on memory (taken modulo 32 for a dword), absolute addresses
+# mask 0x1
+case_lock_bt_imm_gt31:
+        lock bts dword ptr [0x10000830], 37
+        FL 0
+        lock btr dword ptr [0x10000834], 0xff
+        FL 4
+        lock btc dword ptr [0x10000838], 32
+        FL 8
+        bts dword ptr [0x1000083c], 63
+        FL 12
+        ret
+# the unlocked register-index forms with the same far offsets, for comparison
+# mask 0x1
+case_bt_reg_mem_far:
+        mov ecx, 0x7fffffe5
+        mov ebx, 0x10000800 - 0x0ffffffc
+        bts dword ptr [ebx], ecx
+        FL 0
+        mov ecx, 0x80000003
+        mov ebx, 0x20000810
+        btc dword ptr [ebx], ecx
+        FL 4
+        mov ecx, 0x80000000
+        mov ebx, 0x20000814
+        bt dword ptr [ebx], ecx
+        FL 8
+        ret
+# lock adc / sbb carry chains, s + carry wrapping to 0 among them
+case_lock_adc_chain:
+        mov dword ptr [S + 0x800], 0xffffffff
+        mov dword ptr [S + 0x804], 0xffffffff
+        mov dword ptr [S + 0x808], 0x7fffffff
+        xor eax, eax
+        stc
+        lock adc dword ptr [S + 0x800], eax
+        lock adc dword ptr [S + 0x804], eax
+        lock adc dword ptr [S + 0x808], eax
+        FL 0
+        mov ecx, -1
+        stc
+        lock adc dword ptr [S + 0x80c], ecx     # s + carry = 0: memory unchanged, CF 1
+        FL 4
+        stc
+        lock sbb dword ptr [S + 0x810], ecx     # d - 0xffffffff - 1 = d, CF 1
+        FL 8
+        stc
+        lock adc byte ptr [S + 0x814], 0xff
+        FL 12
+        stc
+        lock sbb word ptr [S + 0x816], -1
+        FL 16
+        clc
+        lock sbb dword ptr [S + 0x818], 0
+        FL 20
+        ret
+# the carry from a compare just before (the translator fuses cmp + adc/sbb)
+case_lock_adcsbb_fused:
+        cmp ebx, edx
+        lock adc dword ptr [S + 0x820], esi
+        FL 0
+        cmp ebx, edx
+        lock sbb byte ptr [S + 0x824], ah
+        FL 4
+        cmp edi, esi
+        lock adc word ptr [S + 0x826], cx
+        FL 8
+        cmp al, bl
+        lock sbb dword ptr [S + 0x828], 0x7fffffff
+        FL 12
+        cmp cx, dx
+        lock adc byte ptr [S + 0x82d], bh
+        FL 16
+        ret
+# 8- and 16-bit forms: high-byte registers, misaligned words, sign-extended imm8
+case_lock_narrow_arith:
+        lock add byte ptr [S + 0x831], bh
+        FL 0
+        lock sub word ptr [S + 0x833], si
+        FL 4
+        lock add word ptr [S + 0x835], -2
+        FL 8
+        lock sub byte ptr [S + 0x837], 0x80
+        FL 12
+        lock add dword ptr [S + 0x839], -1
+        FL 16
+        lock sub word ptr [S + 0x83d], 0x7fff
+        FL 20
+        ret
+# mask 0x8c5
+case_lock_narrow_logic:
+        lock or byte ptr [S + 0x841], ch
+        FL 0
+        lock and word ptr [S + 0x843], dx
+        FL 4
+        lock xor byte ptr [S + 0x845], 0x80
+        FL 8
+        lock or dword ptr [S + 0x847], -128
+        FL 12
+        lock and word ptr [S + 0x84b], 0x8001
+        FL 16
+        lock xor dword ptr [S + 0x84d], esi
+        FL 20
+        ret
+# on the stack ([esp + k]), and on absolute addresses with 32-bit immediates
+case_lock_esp:
+        push eax
+        push ebx
+        lock add dword ptr [esp + 4], ecx
+        FL 0
+        lock xor dword ptr [esp], edx
+        lock inc word ptr [esp + 2]
+        FL 4
+        lock sub byte ptr [esp + 7], 1
+        FL 8
+        lock bts dword ptr [esp], 31
+        FL 12
+        pop ebx
+        pop eax
+        ret
+case_lock_abs_imm:
+        lock add dword ptr [0x10000850], 0x80000000
+        FL 0
+        lock sub dword ptr [0x10000854], 0x7fffffff
+        FL 4
+        lock adc dword ptr [0x10000858], 0x12345678
+        FL 8
+        ret
+# lock not changes no flag: the compare's flags must survive it
+case_lock_not_flags:
+        cmp eax, ebx
+        lock not dword ptr [S + 0x860]
+        FL 0
+        cmp ecx, edx
+        lock not byte ptr [S + 0x864]
+        FL 4
+        cmp esi, edi
+        lock not word ptr [S + 0x866]
+        FL 8
+        ret
+# lock inc / dec keep CF; the overflow edges
+case_lock_incdec_cf:
+        mov dword ptr [S + 0x870], 0x7fffffff
+        stc
+        lock inc dword ptr [S + 0x870]
+        FL 0
+        mov word ptr [S + 0x874], 0
+        clc
+        lock dec word ptr [S + 0x874]
+        FL 4
+        mov byte ptr [S + 0x876], 0x80
+        stc
+        lock dec byte ptr [S + 0x876]
+        FL 8
+        mov dword ptr [S + 0x878], 0xffffffff
+        clc
+        lock inc dword ptr [S + 0x878]
+        FL 12
+        cmp eax, ebx
+        lock inc byte ptr [S + 0x87c]
+        FL 16
+        cmp ecx, edx
+        lock dec dword ptr [S + 0x87d]
+        FL 20
+        ret
+# the source register is also in the address
+case_lock_srcreg_in_ea:
+        and eax, 0xff
+        lock add dword ptr [S + 0x400 + eax * 4], eax
+        FL 0
+        mov ecx, ebx
+        and ecx, 0xff
+        lock sub dword ptr [ecx * 2 + S + 0x500], ecx
+        FL 4
+        mov edx, 0x10000890
+        lock xor dword ptr [edx], edx
+        FL 8
+        lock add byte ptr [edx + 4], dl
+        FL 12
+        ret
+# operands that cross a 64-byte line (a split lock: atomic on x86, only slower)
+case_lock_split:
+        lock add dword ptr [S + 0x8be], eax
+        FL 0
+        lock inc dword ptr [S + 0x8fe]
+        FL 4
+        lock xor word ptr [S + 0x93f], bx
+        FL 8
+        ret
+# xadd / cmpxchg / xchg at 8 and 16 bits (not changed by the locked forms above: compared alongside)
+case_xadd_cmpxchg_narrow:
+        lock xadd byte ptr [S + 0x8c0], bl
+        FL 0
+        lock xadd word ptr [S + 0x8c2], cx
+        FL 4
+        test esi, 1
+        jz 1f
+        mov al, byte ptr [S + 0x8c4]    # half the time the compare matches
+1:      lock cmpxchg byte ptr [S + 0x8c4], dl
+        FL 8
+        test esi, 2
+        jz 2f
+        mov ax, word ptr [S + 0x8c6]
+2:      lock cmpxchg word ptr [S + 0x8c6], di
+        FL 12
+        xchg byte ptr [S + 0x8c8], ah
+        xchg word ptr [S + 0x8ca], si
+        ret
 
 # ---------------------------------------------------------------- moves, conditions
 case_cond:
