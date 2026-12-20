@@ -1,5 +1,6 @@
 /* Shared declarations of the Windows/DirectX stand-in. */
 #pragma once
+#include <pthread.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -42,6 +43,61 @@ void fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn))
 #define LOGON(cat) (log_mask & (cat))
 #define LOG(cat, ...) do { if (log_mask & (cat)) logmsg(cat, __VA_ARGS__); } while (0)
 
+/* ------------------------------------------------------------------ process stop (ExitProcess)
+   ExitProcess stops every other thread of the program before DLL_PROCESS_DETACH (sync.c
+   threads_stop_others), by a signal. A thread must never be stopped while it holds a lock of the host
+   side (the runtime's own: kernel objects, heap, files, log, a port's network layer ...; and the C
+   library's: malloc, stdio), or the exiting thread could wait for that lock for ever. So a thread is
+   stopped only where it holds none:
+   - in translated code (rt_depth == 0): there and then, in the signal's handler;
+   - inside the runtime (rt_depth > 0: every function the program calls counts itself in and out,
+     HOSTFN / API / METHOD below): the handler only notes the request (rt_stop_pending) and the thread
+     stops when it leaves the runtime (rt_leave), or at a place inside it that says it holds no lock:
+     a blocking host call between rt_unlocked_begin / rt_unlocked_end (a sleep, a poll, waiting for
+     a critical section of the program), a wait on a condition variable through rt_cond_wait /
+     rt_cond_timedwait, a call back into the program (guest_callv), or rt_stop_point().
+   Code of the runtime that takes a lock on a thread of the program outside a HOSTFN (a hand-written
+   w_ function, a link-time wrapper) brackets itself with rt_enter / rt_leave. So do the paths the
+   generated code reaches outside any HOSTFN: the fatal-error report and the crash handler (main.c
+   fatal, on_signal: they count in and end the process), icall's memory query before a call of
+   something that is no code, and eh_resume's log line (eh.c).
+   Not covered: the Direct3D 8/9 bridges' own HOSTFN / METHOD (d3d8_bridge.h, d3d9_bridge.h) and the
+   threads of timeSetEvent (winmm.c), which run the program's callbacks on host threads the stop does
+   not know: a port that uses them and exits through ExitProcess with other threads alive has the
+   watchdog only. */
+extern __thread int rt_depth;                   /* > 0: this thread runs host code for the program */
+extern __thread volatile int rt_stop_pending;   /* it was asked to stop while rt_depth > 0 */
+void rt_stop_park(void) __attribute__((noreturn));   /* the calling thread stops here for good */
+static inline void rt_enter(void) { rt_depth++; }
+static inline void rt_leave(void)
+{
+    if (--rt_depth == 0 && __builtin_expect(rt_stop_pending, 0))
+        rt_stop_park();
+}
+/* a place where the calling thread holds no host lock */
+static inline void rt_stop_point(void)
+{
+    if (__builtin_expect(rt_stop_pending, 0))
+        rt_stop_park();
+}
+/* around a blocking host call made holding no host lock: a stop takes the thread inside the call */
+static inline int rt_unlocked_begin(void)
+{
+    int d = rt_depth;
+    rt_depth = 0;
+    rt_stop_point();
+    return d;
+}
+static inline void rt_unlocked_end(int d) { rt_depth = d; }
+/* pthread_cond_wait / pthread_cond_timedwait for a thread of the program: a thread waiting here counts
+   as stopped, and when it wakes during a process stop it lets go of the mutex and stops for good
+   without looking at what it waited for (a host thread: the plain wait) */
+int rt_cond_wait(pthread_cond_t *cv, pthread_mutex_t *m);
+int rt_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *m, const struct timespec *until);
+/* 1 on the thread that called ExitProcess once the other threads have been stopped (its
+   DLL_PROCESS_DETACH phase) */
+int rt_exit_phase(void);
+
 /* ------------------------------------------------------------------ calling conventions */
 #define ARG(n) R32(c->esp + 4 + 4 * (n))
 extern unsigned long api_calls;                /* every return from the runtime to the program */
@@ -82,7 +138,7 @@ void (*api_by_name(const char *name))(CPU *c);   /* NULL if no stand-in has that
 #define HOSTFN(fname, nargs) \
     API_NAME(fname) \
     static uint32_t fname##_body(CPU *c); \
-    void fname(CPU *c) { uint32_t _r = fname##_body(c); api_return(c, _r, nargs); } \
+    void fname(CPU *c) { rt_enter(); uint32_t _r = fname##_body(c); api_return(c, _r, nargs); rt_leave(); } \
     static uint32_t fname##_body(CPU *c)
 #define API(dll, name, nargs) HOSTFN(w_##dll##_##name, nargs)
 /* A default a port may replace with its own (its definition wins at link time) */
@@ -90,12 +146,12 @@ void (*api_by_name(const char *name))(CPU *c);   /* NULL if no stand-in has that
     __attribute__((weak)) void w_##dll##_##name(CPU *c); \
     API_NAME(w_##dll##_##name) \
     static uint32_t w_##dll##_##name##_body(CPU *c); \
-    __attribute__((weak)) void w_##dll##_##name(CPU *c) { uint32_t _r = w_##dll##_##name##_body(c); api_return(c, _r, nargs); } \
+    __attribute__((weak)) void w_##dll##_##name(CPU *c) { rt_enter(); uint32_t _r = w_##dll##_##name##_body(c); api_return(c, _r, nargs); rt_leave(); } \
     static uint32_t w_##dll##_##name##_body(CPU *c)
 /* Same, file-local: COM methods and callbacks handed to the program through thunks. */
 #define METHOD(fname, nargs) \
     static uint32_t fname##_body(CPU *c); \
-    static void fname(CPU *c) { uint32_t _r = fname##_body(c); api_return(c, _r, nargs); } \
+    static void fname(CPU *c) { rt_enter(); uint32_t _r = fname##_body(c); api_return(c, _r, nargs); rt_leave(); } \
     static uint32_t fname##_body(CPU *c)
 /* cdecl: the caller pops the arguments */
 #define API_CDECL(dll, name) HOSTFN(w_##dll##_##name, 0)

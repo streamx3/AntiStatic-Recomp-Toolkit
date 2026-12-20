@@ -532,6 +532,40 @@ static void link_test(void)
     line("dialog_seen", dlg_seen);
 }
 
+/* EXITPROCESS with other threads running (a busy one, one waiting for ever): Windows stops them first,
+   then calls every loaded DLL's DllMain with DLL_PROCESS_DETACH, last loaded first. The DLLs report it in
+   detach.txt (plaindll.c), which run.sh checks. With exit_cs_held.txt in the folder (run.sh) the busy
+   thread owns the critical section that DLL's detach enters: the process ends there */
+typedef void (__cdecl *watch3_fn)(volatile LONG *, volatile LONG *, CRITICAL_SECTION *);
+typedef void (__cdecl *watch1_fn)(volatile LONG *);
+static volatile LONG exit_busy_count, exit_tls_detached;
+static CRITICAL_SECTION exit_cs;
+static DWORD WINAPI exit_busy(LPVOID arg)
+{
+    if (arg)
+        EnterCriticalSection(&exit_cs);
+    for (;;) {
+        InterlockedIncrement(&exit_busy_count);
+        Sleep(1);
+    }
+}
+static DWORD WINAPI exit_waiter(LPVOID arg) { WaitForSingleObject((HANDLE)arg, INFINITE); return 0; }
+static void exit_test(void)
+{
+    watch3_fn plain = (watch3_fn)GetProcAddress(GetModuleHandleA("stubplain.dll"), "stubplain_watch");
+    watch1_fn tls = (watch1_fn)GetProcAddress(GetModuleHandleA("stubtls.dll"), "stubtls_watch");
+    if (!plain || !tls)
+        return;
+    InitializeCriticalSection(&exit_cs);
+    plain(&exit_busy_count, &exit_tls_detached, &exit_cs);
+    tls(&exit_tls_detached);
+    int cs_held = GetFileAttributesA("exit_cs_held.txt") != INVALID_FILE_ATTRIBUTES;
+    CreateThread(NULL, 0, exit_waiter, CreateEventA(NULL, TRUE, FALSE, NULL), 0, NULL);
+    CreateThread(NULL, 0, exit_busy, (LPVOID)(INT_PTR)cs_held, 0, NULL);
+    while (exit_busy_count < 3)
+        Sleep(1);
+}
+
 void __stdcall start(void)
 {
     /* the thread made during start-up (tls_cb) has ended before anything here, so the same threads are
@@ -619,5 +653,6 @@ void __stdcall start(void)
     DWORD wrote = 0;
     WriteFile(h, out, (DWORD)outn, &wrote, NULL);
     CloseHandle(h);
+    exit_test();
     ExitProcess(wrote == (DWORD)outn ? 42 : 1);
 }

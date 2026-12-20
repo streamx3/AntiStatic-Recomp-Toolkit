@@ -1417,7 +1417,9 @@ static void wait_a_little(void)
         return;
     }
     struct timespec ts = {0, 1000000};
+    int d = rt_unlocked_begin();        /* (a message wait holds no lock: a process stop takes the thread here) */
     nanosleep(&ts, NULL);
+    rt_unlocked_end(d);
 }
 
 API(USER32, GetMessageA, 4)

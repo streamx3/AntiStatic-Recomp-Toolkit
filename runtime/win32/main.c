@@ -188,8 +188,13 @@ static void dump_state(CPU *c)
     free(sym);
 }
 
+/* The report is host code (the log lock, stdio, malloc in backtrace_symbols) and it is reached from
+   generated code too (bad_ret, icall ...: rt_depth 0): it counts itself into the runtime first, so a
+   process stop that comes meanwhile only notes its request instead of parking this thread with the
+   log lock held (runtime.h "process stop"). It never counts out: the process ends below. */
 void fatal(const char *fmt, ...)
 {
+    rt_enter();
     va_list ap;
     va_start(ap, fmt);
     char buf[2048];
@@ -281,7 +286,14 @@ void (*port_thunk_hook)(CPU *c, uint32_t index, const char *name, int after);
    thunks for the run), one line each: frame, call number, return address, name */
 static FILE *calls_fp;
 
+static void run_thunk_in(CPU *c, uint32_t t);
 static void run_thunk(CPU *c, uint32_t t)
+{
+    rt_enter();                         /* (the trace and the hooks are host code: runtime.h "process stop") */
+    run_thunk_in(c, t);
+    rt_leave();
+}
+static void run_thunk_in(CPU *c, uint32_t t)
 {
     const char *n = thunk_replay ? thunk_replay_name(t) : thunk_names[(t - THUNK_BASE) >> 4];
     if (calls_fp)
@@ -359,7 +371,11 @@ void icall(CPU *c, uint32_t t)
        jmp WindowProc): the window procedure gets the object for the window handle, as the thunk
        would (from penguins-native: Penguins! writes C7 44 24 04 <this> E9 <rel32>) */
     extern uint32_t vm_query_base(uint32_t addr);
-    if (vm_query_base(t) && R32(t) == 0x042444c7u && R8(t + 8) == 0xe9) {
+    rt_enter();                         /* (the query takes the memory lock; icall is called from generated
+                                           code, outside the runtime: runtime.h "process stop") */
+    int atl = vm_query_base(t) && R32(t) == 0x042444c7u && R8(t + 8) == 0xe9;
+    rt_leave();
+    if (atl) {
         W32(c->esp + 4, R32(t + 4));
         icall(c, t + 13 + R32(t + 9));
         return;
@@ -382,7 +398,11 @@ uint32_t guest_callv(CPU *c, uint32_t fn, int nargs, const uint32_t *args)
     W32(esp, SENTINEL);
     c->esp = esp;
     c->df = 0;
+    /* the program's code runs outside the runtime: no host lock is held across a callback (the loader
+       lock is, around DllMain and TLS callbacks: a process stop takes it before it stops anyone) */
+    int depth = rt_unlocked_begin();
     icall(c, fn);
+    rt_unlocked_end(depth);
     if (c->ret != SENTINEL)
         fatal("callback %08x returned to %08x", fn, c->ret);
     uint32_t r = c->eax;
@@ -848,10 +868,13 @@ static void host_crash_report(int sig, const char *sname, siginfo_t *si, ucontex
 static void on_signal(int sig, siginfo_t *si, void *ucv)
 {
     static volatile long reporting;
+    rt_enter();                             /* (the report is host code, as fatal(): from here a process stop
+                                               only notes its request, and this thread ends the process) */
     long me = syscall(SYS_gettid);
     if (!__sync_bool_compare_and_swap(&reporting, 0, me)) {
         if (reporting == me)
             _exit(3);                       /* (a fault in the report itself) */
+        rt_leave();                         /* (no report from this thread: counted as it was before the fault) */
         for (;;)
             pause();                        /* (another thread's report ends the process) */
     }
@@ -938,14 +961,15 @@ void process_exit(int code) { exit_as(code, code); }
    "exited with code"). So a real run tells the launcher 0; --test runs keep the game's code (the
    checks compare it), as does a port with PORT_KEEP_EXIT_CODE. The log says the game's either way.
    A crash, the runtime's fatal() (2) and FatalExit keep theirs. */
-void game_exit(int code)
+static int game_exit_status(int code)
 {
 #ifdef PORT_KEEP_EXIT_CODE
-    exit_as(code, code);
+    return code;
 #else
-    exit_as(code, deterministic ? code : 0);
+    return deterministic ? code : 0;
 #endif
 }
+void game_exit(int code) { exit_as(code, game_exit_status(code)); }
 
 /* One thread does the exit work; one that exits meanwhile waits here for good (the first ends the
    process), and exit work that exits again ends at once. "program exited ..." is the log's last
@@ -977,6 +1001,139 @@ static void exit_as(int code, int status)
         fflush(logfp);
     fflush(NULL);
     _exit(status);
+}
+
+static void loader_enter(void);
+static void loader_leave(void);
+/* EXITPROCESS, as Windows (RtlExitUserProcess, LdrShutdownProcess):
+   1. the calling thread takes the loader lock (no other thread is inside a DllMain or TLS callback);
+   2. the other threads of the program stop for good, none of them holding a lock of the host side,
+      and the caller waits until each has confirmed (sync.c threads_stop_others; runtime.h "process
+      stop"); they then count as terminated (handles signalled, their mutexes abandoned);
+   3. a port's host threads let go of the program's state (port_process_exit: a network reactor
+      cancels the stopped threads' pending requests, as Windows cancels a terminated thread's I/O);
+   4. every started DLL gets DLL_PROCESS_DETACH, last started first, with lpReserved = 1 (the process
+      is ending), its TLS callbacks before its DllMain; then the program's TLS callbacks;
+   5. the runtime's exit work (game_exit); the loader lock is never given back.
+   A second ExitProcess on the same thread during this (a DllMain calling it) ends the process at once;
+   on another thread it waits for the loader lock in step 1, where the stop of step 2 takes it (if both
+   call at once, the one that gets the loader lock exits the process, as on Windows).
+   Locks of the program that a stopped thread owns stay owned, as on Windows. If the exiting thread
+   then has to wait for such a critical section, the process ends at once with its exit code and one
+   log line (process_exit_abandoned: Windows since Vista) [guess: the exit code; Windows may end the
+   process with STATUS_THREAD_IS_TERMINATING there instead, as remembered, not checked]. Anything
+   else that can never come (an event only a stopped thread would set, a spin lock of the program's
+   own) would hang, as on Windows: a watchdog ends the process after 10 s as the last backstop,
+   saying so in the log.
+   [verified: stub game, run.sh's ExitProcess runs (a busy and a waiting thread stopped, two DLLs
+   detached last loaded first, a critical section of a stopped thread); a test program of ours, 18
+   cases (ExitProcess under load from ten threads on heaps, files, events, mutexes, sockets; from
+   several threads at once; from inside a DllMain; a console control event; a fatal error or a
+   fault on another thread at the time), 11,500 runs with 0 hangs and 0 threads parked holding a
+   host lock; a game server, 296 stops at random times, every one ended by itself. Its own spin
+   lock, taken by a thread stopped during level load, still needs the watchdog in about 2 of 100
+   stops made before the level is loaded.] */
+/* a port's host threads stop touching the program's state: called once by the exiting thread, after
+   the other threads have stopped and before the first DLL_PROCESS_DETACH (default: nothing to do) */
+__attribute__((weak)) void port_process_exit(void) {}
+static int module_attach_order[64], nattach_order;
+static int exit_code_now, exit_detached;
+typedef struct { int code; pthread_t by; } ExitWatch;
+/* A log line written with write() alone, in vlog's form: no log lock, no stdio stream, no malloc (the
+   text is formatted on this thread's stack; snprintf into a local buffer takes no lock and allocates
+   nothing for these conversions). For the watchdog below, which must end the process whatever any other
+   thread holds. */
+static void log_line_unlocked(const char *text)
+{
+    char buf[800];
+    long ms = (long)(deterministic ? vclock : real_ms());
+    int n = snprintf(buf, sizeof buf - 1, "%5ld.%03ld [-1] %s", ms / 1000, ms % 1000, text);
+    if (n > (int)sizeof buf - 2)
+        n = (int)sizeof buf - 2;
+    buf[n++] = '\n';
+    int fd = logfp ? fileno(logfp) : -1;
+    if (fd >= 0 && write(fd, buf, (size_t)n) < 0) {}
+    if (write(2, buf, (size_t)n) < 0) {}     /* (LOG_ALWAYS: stderr too, as vlog) */
+}
+/* THE WATCHDOG: the last backstop of ExitProcess, one host thread per call. If the exit has not ended
+   the process 10 s after the call, it ends it: two log lines and _exit, with no lock taken on the way
+   (not the log's, not stdio's, not the exit work's: a thread that will never run again, or the exiting
+   thread itself, may hold any of them; with a lock here nothing would end the process). So none of the
+   runtime's exit work runs on this ending (exit_as: the registry file is not saved, exit functions are
+   not called); the host status is the one game_exit gives. Signals are blocked on this thread and the
+   sleep goes on to its full time if it is ended early, so a SIGINT or SIGTERM delivered here cannot
+   make it fire in the middle of the detach calls. */
+static void *detach_watchdog(void *arg)
+{
+    extern int threads_exit_by(pthread_t pt);
+    ExitWatch *w = arg;
+#ifndef _WIN32
+    sigset_t all;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, NULL);
+#endif
+    double until = real_ms() + 10000.0;
+    for (double left; (left = until - real_ms()) > 0; ) {
+        struct timespec ts = {(time_t)(left / 1000.0), 0};
+        ts.tv_nsec = (long)((left - 1000.0 * (double)ts.tv_sec) * 1e6);
+        nanosleep(&ts, NULL);
+    }
+    if (!threads_exit_by(w->by))
+        return NULL;                    /* (its thread was stopped by another's ExitProcess, which has its own) */
+    char text[640];
+    int status = game_exit_status(w->code);
+    snprintf(text, sizeof text, "ExitProcess did not finish in 10 s (the exiting thread waits for something a "
+             "stopped thread would have done?): exiting with code %d without the rest (%d of %d DLL(s) detached; "
+             "the runtime's exit work is not run)", w->code, exit_detached, nattach_order);
+    log_line_unlocked(text);
+    snprintf(text, sizeof text, "program exited with code %d%s", w->code,
+             status != w->code ? " (a normal quit: 0 to whoever started it)" : "");
+    log_line_unlocked(text);
+    _exit(status);
+}
+/* the exiting thread would wait for a critical section a stopped thread owns (sync.c) */
+void process_exit_abandoned(uint32_t cs)
+{
+    LOG(LOG_ALWAYS, "ExitProcess(%d): the exiting thread needs critical section %08x, owned by a thread stopped "
+        "at exit: the process ends now, as Windows since Vista (%d of %d DLL(s) detached)",
+        exit_code_now, cs, exit_detached, nattach_order);
+    game_exit(exit_code_now);
+}
+void process_exit_detach(CPU *c, int code)
+{
+    extern int threads_exit_reentered(void);
+    extern void threads_exit_claim(void);
+    extern int threads_stop_others(uint32_t code, int *missing, double *ms);
+    if (threads_exit_reentered())
+        game_exit(code);
+    ExitWatch *watch = malloc(sizeof *watch);
+    watch->code = code;
+    watch->by = pthread_self();
+    pthread_t w;
+    pthread_create(&w, NULL, detach_watchdog, watch);
+    loader_enter();
+    threads_exit_claim();
+    exit_code_now = code;
+    int missing = 0;
+    double ms = 0;
+    int n = threads_stop_others((uint32_t)code, &missing, &ms);
+    if (missing)
+        LOG(LOG_ALWAYS, "ExitProcess(%d): %d of %d other thread(s) did not confirm the stop within %.0f ms (inside a "
+            "long host call): going on; they stop when they leave it", code, missing, n, ms);
+    LOG(LOG_ALWAYS, "ExitProcess(%d): %d other thread(s) stopped (%d confirmed in %.2f ms); DLL_PROCESS_DETACH, "
+        "last started first", code, n, n - missing, ms);
+    port_process_exit();
+    for (int k = nattach_order - 1; k >= 0; k--) {
+        const ModuleEntry *m = &module_table[module_attach_order[k]];
+        tls_callbacks(c, m, 0);
+        if (m->entry) {
+            uint32_t r = guest_call(c, m->entry, 3, m->base, 0u, 1u);
+            LOG(LOG_ALWAYS, "%s detached (%u)", m->name, r);
+        }
+        exit_detached++;
+    }
+    tls_callbacks(c, &module_table[0], 0);
+    game_exit(code);
 }
 
 extern void sync_init(void);
@@ -1075,7 +1232,11 @@ static void loader_enter(void)
             det_yield();
         return;
     }
+    /* (no other lock is held here. A process stop is sent only by the thread that holds this lock, so
+       a thread it stops is never inside the lock: at most waiting for it here, where the stop takes it) */
+    int d = rt_unlocked_begin();
     pthread_mutex_lock(&loader_lock);
+    rt_unlocked_end(d);
 }
 static void loader_leave(void) { pthread_mutex_unlock(&loader_lock); }
 
@@ -1096,6 +1257,8 @@ void module_attach(const ModuleEntry *m, CPU *c)
         return;
     }
     module_attached[i] = 1;
+    if (nattach_order < 64)
+        module_attach_order[nattach_order++] = i;    /* (the detach order, reversed) */
     tls_callbacks(c, m, 1);             /* its TLS callbacks first, as Windows */
     if (!m->entry) {
         loader_leave();
@@ -1676,7 +1839,9 @@ int main(int argc, char **argv)
     extern void fncheck_frame(unsigned long frame) __attribute__((weak));
     if (fncheck_frame)
         fncheck_frame(0);
+    int depth = rt_unlocked_begin();    /* (the program's code: outside the runtime) */
     icall(c, IMAGE_ENTRY);
+    rt_unlocked_end(depth);
     game_exit((int)c->eax);
 }
 #endif

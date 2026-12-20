@@ -262,7 +262,8 @@ API(KERNEL32, GetModuleFileNameW, 3)
 
 API(KERNEL32, ExitProcess, 1)
 {
-    game_exit((int)ARG(0));
+    extern void process_exit_detach(CPU *c, int code) __attribute__((noreturn));
+    process_exit_detach(c, (int)ARG(0));    /* (DLL_PROCESS_DETACH first, as Windows: main.c) */
 }
 
 API(KERNEL32, GetCurrentProcess, 0) { return 0xffffffffu; }

@@ -65,6 +65,8 @@ static int eh_resume(CPU *c, uint32_t target, uint32_t esp, uint32_t ebp, const 
             continue;                    /* a callee being abandoned */
         for (const uint32_t *p = f->at; *p; p++)
             if (*p == target) {
+                rt_enter();              /* (reached from generated code too, icall / ijump / nonlocal_jump at
+                                            rt_depth 0: the log line is host code; the count is set below) */
                 LOG(LOG_API, "%s: going on at %08x (esp %08x, ebp %08x)", why, target, esp, ebp);
                 eh_top = f;
                 f->target = target;
@@ -73,6 +75,9 @@ static int eh_resume(CPU *c, uint32_t target, uint32_t esp, uint32_t ebp, const 
                 eh_resumed = f;
                 eh_resumed_c = c;
                 eh_dispatching = 0;      /* (the dispatch it came from is abandoned) */
+                rt_depth = 0;            /* (and so are the runtime calls between: the program's code
+                                            goes on; runtime.h "process stop") */
+                rt_stop_point();
                 __builtin_longjmp(f->jb, 1);
             }
     }

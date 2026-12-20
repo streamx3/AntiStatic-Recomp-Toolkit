@@ -453,7 +453,11 @@ API(KERNEL32, ReadFile, 5)
         return 1;
     }
     while (got < want) {
+        /* (a read of the standard input may wait for ever: no lock is held, a process stop takes the
+           thread in it; runtime.h "process stop") */
+        int d = f->is_std ? rt_unlocked_begin() : 0;
         ssize_t r = read(f->fd, gptr(ARG(1) + got), want - got);
+        if (f->is_std) rt_unlocked_end(d);
         if (r <= 0) break;
         got += r;
     }

@@ -5,9 +5,11 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "runtime.h"
 #include "image.h"
 
@@ -74,13 +76,87 @@ void handle_close(uint32_t h)
 typedef struct { int manual, signalled; } Event;
 typedef struct { CPU *owner; int count, abandoned; } Mutex;   /* abandoned: its owner ended holding it */
 struct Thread {
+    Thread *all_next;                   /* every guest thread (threads_stop_others), the main one too */
     pthread_t pt;
     CPU *cpu;
     uint32_t start, param, exit_code;
     int finished;
     int suspended;                      /* CREATE_SUSPENDED: waits for ResumeThread before starting */
     uint32_t (*host_start)(CPU *c, uint32_t param);   /* (a thread the runtime starts: host code, not start) */
+    volatile int parked;                /* a process stop took it: it runs nothing any more (rt_stop_park) */
+    volatile int blocked;               /* it waits on a condition variable (rt_cond_wait) */
 };
+
+/* PROCESS STOP (ExitProcess; runtime.h "process stop" has the rules for the rest of the runtime).
+   rt_exiter is the thread that called ExitProcess and got the loader lock (main.c
+   process_exit_detach); it sets rt_stopping and signals every other thread of the program
+   (threads_stop_others, below the critical sections), then waits until each has confirmed. */
+__thread int rt_depth;
+__thread volatile int rt_stop_pending;
+static __thread Thread *rt_self;        /* the calling thread's record (NULL: a host thread) */
+static Thread *volatile rt_exiter;
+static volatile int rt_stopping;
+static Thread main_thread_rec;          /* the main thread's (also for its duplicated handle) */
+static Thread *all_threads;
+
+static int stop_wanted(Thread *t)
+{
+    return t && __atomic_load_n(&rt_stopping, __ATOMIC_SEQ_CST) && t != __atomic_load_n(&rt_exiter, __ATOMIC_SEQ_CST);
+}
+
+int rt_exit_phase(void)
+{
+    if (!__atomic_load_n(&rt_stopping, __ATOMIC_RELAXED))
+        return 0;
+    Thread *t = rt_self;
+    return t && t == __atomic_load_n(&rt_exiter, __ATOMIC_SEQ_CST);
+}
+
+/* the calling thread stops for good (a store and pause(): safe in the signal's handler) */
+void rt_stop_park(void)
+{
+    Thread *t = rt_self;
+    if (t)
+        __atomic_store_n(&t->parked, 1, __ATOMIC_SEQ_CST);
+    for (;;)
+#ifdef _WIN32
+        sleep(1000);                    /* (a Windows host sends no stop signal: only threads that find the
+                                           stop flag themselves come here) */
+#else
+        pause();
+#endif
+}
+
+/* A wait on a condition variable. Each change of `blocked` here is followed by a look at the stop
+   flag, and the stopping thread sets the flag before it looks at `blocked`, so one of the two always
+   sees the other: a thread counted as stopped because it waits here finds the flag when it wakes,
+   gives the mutex back and stops, having touched nothing; a thread that woke before the flag was set
+   is no longer counted as waiting. */
+int rt_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *m, const struct timespec *until)
+{
+    Thread *t = rt_self;
+    if (!t)
+        return until ? pthread_cond_timedwait(cv, m, until) : pthread_cond_wait(cv, m);
+    __atomic_store_n(&t->blocked, 1, __ATOMIC_SEQ_CST);
+    int r = 0;
+    if (!stop_wanted(t))
+        r = until ? pthread_cond_timedwait(cv, m, until) : pthread_cond_wait(cv, m);
+    __atomic_store_n(&t->blocked, 0, __ATOMIC_SEQ_CST);
+    if (stop_wanted(t)) {
+        pthread_mutex_unlock(m);
+        rt_stop_park();
+    }
+    return r;
+}
+int rt_cond_wait(pthread_cond_t *cv, pthread_mutex_t *m) { return rt_cond_timedwait(cv, m, NULL); }
+
+/* a thread of the program begins on the calling host thread (thread_main: CreateThread's, a console
+   control event's): it is in the runtime until it enters the program's code (guest_callv) */
+static void thread_begins(Thread *t)
+{
+    rt_depth = 1;
+    rt_self = t;
+}
 
 static int signalled_locked(uint32_t h, CPU *self)
 {
@@ -230,7 +306,7 @@ static void det_wait_turn(int me)
     int others = tok != me && dev_recording;    /* (other threads' writes meanwhile: devrec.c) */
     if (others) devrec_others_begin();
     while (tok != me)
-        pthread_cond_wait(&kcond, &klock);
+        rt_cond_wait(&kcond, &klock);
     parts[me].state = P_RUN;
     if (others) devrec_others_end();
 }
@@ -371,8 +447,8 @@ int wait_handles(int n, const uint32_t *hs, int all, uint32_t ms)
                 }
         }
         if (ms == 0) break;
-        int r = ms == 0xffffffffu ? pthread_cond_wait(&kcond, &klock)
-                                  : pthread_cond_timedwait(&kcond, &klock, &until);
+        int r = ms == 0xffffffffu ? rt_cond_wait(&kcond, &klock)
+                                  : rt_cond_timedwait(&kcond, &klock, &until);
         if (r == ETIMEDOUT) break;
     }
     pthread_mutex_unlock(&klock);
@@ -500,9 +576,15 @@ API(KERNEL32, WaitForMultipleObjects, 4)
 static void *thread_main(void *arg)
 {
     Thread *t = arg;
+    thread_begins(t);
     pthread_mutex_lock(&klock);
+    if (stop_wanted(t)) {               /* (made while the process was stopping: it never runs, as a thread
+                                           made during ExitProcess never gets past the loader lock on Windows) */
+        pthread_mutex_unlock(&klock);
+        rt_stop_park();
+    }
     while (t->suspended > 0)
-        pthread_cond_wait(&kcond, &klock);
+        rt_cond_wait(&kcond, &klock);
     if (deterministic)
         det_wait_turn(det_me(t->cpu));
     pthread_mutex_unlock(&klock);
@@ -541,31 +623,56 @@ static uint32_t ctrl_routine(CPU *c, uint32_t ev)
     int handled = console_ctrl_dispatch(c, ev);
     LOG(LOG_ALWAYS, "console control event %u %s", ev, handled ? "handled by the program" :
         "not handled: the default handler, ExitProcess(0xc000013a)");
-    if (!handled || ev == 2)
-        game_exit((int)0xc000013au);
+    if (!handled || ev == 2) {
+        extern void process_exit_detach(CPU *c, int code) __attribute__((noreturn));
+        process_exit_detach(c, (int)0xc000013au);   /* (ExitProcess: main.c) */
+    }
     return 0;
 }
+/* A new thread of the program: listed and started under klock, so a process stop either finds it
+   in the list with its pthread_t set, or it finds the stop when it starts (thread_main). */
+static void thread_start_locked(Thread *t, void *(*fn)(void *))
+{
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 8 << 20);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);   /* (nothing joins it: given back when it ends) */
+    if (pthread_create(&t->pt, &at, fn, t) != 0) {
+        LOG(LOG_ALWAYS, "a thread could not be started: %s", strerror(errno));
+        t->finished = 1;                /* (no thread: nothing to stop) */
+    } else {
+        t->all_next = all_threads;
+        all_threads = t;
+    }
+    pthread_attr_destroy(&at);
+}
+
+/* Called by a port (its SIGINT, on a host thread) or by GenerateConsoleCtrlEvent. Once a process stop
+   has begun the event is dropped: nothing of the program's state is touched from here after that (the
+   check, the new thread's stack and TEB, and its listing are all under klock, which the stop takes to
+   begin). */
 void console_ctrl_event(uint32_t ev)
 {
     Thread *t = calloc(1, sizeof *t);
+    pthread_mutex_lock(&klock);
+    if (__atomic_load_n(&rt_stopping, __ATOMIC_SEQ_CST)) {
+        pthread_mutex_unlock(&klock);
+        free(t);
+        LOG(LOG_ALWAYS, "console control event %u dropped: the process is exiting", ev);
+        return;
+    }
     t->cpu = cpu_new(STACK_RESERVE);
     t->cpu->thread = t;
     t->host_start = ctrl_routine;
     t->param = ev;
     if (deterministic && current_cpu()) {   /* (from a thread of the program: it takes turns, as CreateThread's) */
-        pthread_mutex_lock(&klock);
         det_me(current_cpu());
         parts[det_me(t->cpu)].state = P_WANT;
-        pthread_mutex_unlock(&klock);
     }
+    thread_start_locked(t, thread_main);
+    pthread_mutex_unlock(&klock);
     handle_new(H_THREAD, t);
     LOG(LOG_THREAD, "console control event %u: thread %d", ev, t->cpu->thread_index);
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 8 << 20);
-    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-    pthread_create(&t->pt, &at, thread_main, t);
-    pthread_attr_destroy(&at);
 }
 
 API(KERNEL32, CreateThread, 6)
@@ -591,12 +698,9 @@ API(KERNEL32, CreateThread, 6)
         W32(ARG(5), R32(t->cpu->fs_base + 0x24));
     LOG(LOG_THREAD, "CreateThread(start=%08x, param=%08x, stack=%x) -> %x (thread %d)",
         t->start, t->param, ARG(1), h, t->cpu->thread_index);
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 8 << 20);
-    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);   /* (nothing joins it: given back when it ends) */
-    pthread_create(&t->pt, &at, thread_main, t);
-    pthread_attr_destroy(&at);
+    pthread_mutex_lock(&klock);
+    thread_start_locked(t, thread_main);
+    pthread_mutex_unlock(&klock);
     return h;
 }
 
@@ -673,7 +777,9 @@ API(KERNEL32, Sleep, 1)
         ms = 1;
     }
     struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    int d = rt_unlocked_begin();        /* (no lock held: a process stop takes the thread in its sleep) */
     while (nanosleep(&ts, &ts) && errno == EINTR) {}
+    rt_unlocked_end(d);
     return 0;
 }
 
@@ -745,12 +851,32 @@ API(KERNEL32, DeleteCriticalSection, 1)
 
 API(KERNEL32, EnterCriticalSection, 1)
 {
+    pthread_mutex_t *m = cs_get(ARG(0));
+    if (rt_exit_phase()) {
+        /* PROCESS EXIT: the other threads are stopped, as Windows' ExitProcess terminated them wherever
+           they were, so a critical section that is not free now is owned by a stopped thread (or by
+           one stopped in the middle of taking it) and never will be. Windows since Vista ends the
+           process at once when the exiting thread would wait for one (XP, and Wine, let it in
+           instead): so here, with one log line (main.c) [verified: stub game, run.sh's
+           exit_cs_held run; guess: the Vista rule and that XP and Wine let it in are as remembered
+           from articles and the Wine sources, not checked on Windows]. Before the --test path
+           below, which would wait for its turn for ever. */
+        if (pthread_mutex_trylock(m) != 0) {
+            extern void process_exit_abandoned(uint32_t cs) __attribute__((noreturn));
+            process_exit_abandoned(ARG(0));
+        }
+        return 0;
+    }
     if (deterministic) {                /* held by a thread waiting its turn: let it run */
-        while (pthread_mutex_trylock(cs_get(ARG(0))) != 0)
+        while (pthread_mutex_trylock(m) != 0)
             det_yield();
         return 0;
     }
-    pthread_mutex_lock(cs_get(ARG(0)));
+    /* (a critical section is the program's lock, not the runtime's: a thread stopped by a process stop
+       while it waits for one, or owning one, is as Windows leaves a terminated thread) */
+    int d = rt_unlocked_begin();
+    pthread_mutex_lock(m);
+    rt_unlocked_end(d);
     return 0;
 }
 
@@ -765,7 +891,136 @@ API(KERNEL32, LeaveCriticalSection, 1)
     return 0;
 }
 
-void sync_init(void) {}
+/* THE STOP. Every thread of the program but the caller stops for good, as Windows' ExitProcess
+   terminates the process's other threads before DLL_PROCESS_DETACH (NtTerminateProcess(NULL)).
+   The caller holds the loader lock (so no thread is inside a DllMain or TLS callback, as on Windows,
+   whose ExitProcess takes the loader lock first).
+   1. Under klock the stop flag is set and each other thread is sent STOP_SIGNAL. Its handler stops a
+      thread that runs translated code at once; a thread inside the runtime stops when it leaves it or
+      reaches a place where it holds no host lock (runtime.h); a thread waiting on a condition variable
+      counts as stopped (rt_cond_wait).
+   2. The caller waits until every other thread has confirmed (parked, waiting, or ended by itself),
+      at most STOP_WAIT_MS; what is still missing then is logged by the caller (main.c) and the exit
+      goes on (such a thread is inside a long host call, e.g. a name lookup, and stops when it leaves).
+   3. The stopped threads then look as terminated threads do on Windows: their handles are signalled,
+      their exit code is the process's (NtTerminateProcess gives each thread that status), and the
+      mutexes they owned are abandoned (the next wait gets WAIT_ABANDONED).
+   Returns how many threads were asked to stop; *missing = how many had not confirmed in time;
+   *ms = how long the confirmations took. */
+#define STOP_WAIT_MS 2000
+#ifndef _WIN32
+#define STOP_SIGNAL (SIGRTMIN + 7)
+#endif
+static void stop_signal(int sig)
+{
+    (void)sig;
+    Thread *t = rt_self;
+    if (!t || t == __atomic_load_n(&rt_exiter, __ATOMIC_SEQ_CST))
+        return;                         /* (a host thread, or one not yet begun: thread_main sees the flag) */
+    if (rt_depth > 0) {
+        rt_stop_pending = 1;            /* (inside the runtime: at its next lock-free place) */
+        return;
+    }
+    rt_stop_park();
+}
+
+/* ExitProcess (main.c process_exit_detach): 1 on the thread that is exiting the process already (a
+   DllMain calling ExitProcess during DLL_PROCESS_DETACH) */
+int threads_exit_reentered(void)
+{
+    Thread *t = rt_self;
+    return t && t == __atomic_load_n(&rt_exiter, __ATOMIC_SEQ_CST);
+}
+/* ... the calling thread holds the loader lock: it is the exiting thread from now on. (A thread that
+   calls ExitProcess while another is exiting waits for the loader lock, as on Windows, and the stop
+   takes it there.) */
+void threads_exit_claim(void)
+{
+    static Thread host_thread_rec;      /* (ExitProcess from a host thread: none does) */
+    Thread *me = rt_self;
+    if (!me) {
+        me = &host_thread_rec;
+        me->pt = pthread_self();
+    }
+    __atomic_store_n(&rt_exiter, me, __ATOMIC_SEQ_CST);
+}
+/* ... for its watchdog: 0 if a thread other than `pt` became the exiting one (`pt` was stopped) */
+int threads_exit_by(pthread_t pt)
+{
+    Thread *e = __atomic_load_n(&rt_exiter, __ATOMIC_SEQ_CST);
+    return !e || pthread_equal(e->pt, pt);
+}
+
+int threads_stop_others(uint32_t code, int *missing, double *ms)
+{
+    Thread *me = __atomic_load_n(&rt_exiter, __ATOMIC_SEQ_CST);
+    struct timespec t0, t;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int n = 0, left = 0;
+    pthread_mutex_lock(&klock);
+    __atomic_store_n(&rt_stopping, 1, __ATOMIC_SEQ_CST);
+    for (Thread *th = all_threads; th; th = th->all_next)
+        if (th != me && !th->finished && !th->parked) {
+#ifndef _WIN32
+            pthread_kill(th->pt, STOP_SIGNAL);
+#endif
+            n++;
+        }
+    pthread_mutex_unlock(&klock);
+    for (;;) {
+        left = 0;
+        pthread_mutex_lock(&klock);
+        for (Thread *th = all_threads; th; th = th->all_next)
+            if (th != me && !th->finished && !__atomic_load_n(&th->parked, __ATOMIC_SEQ_CST) &&
+                !__atomic_load_n(&th->blocked, __ATOMIC_SEQ_CST))
+                left++;
+        pthread_mutex_unlock(&klock);
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        *ms = (t.tv_sec - t0.tv_sec) * 1000.0 + (t.tv_nsec - t0.tv_nsec) / 1e6;
+        if (!left || *ms >= STOP_WAIT_MS)
+            break;
+        struct timespec nap = {0, 50000};
+        nanosleep(&nap, NULL);
+    }
+    pthread_mutex_lock(&klock);
+    for (Thread *th = all_threads; th; th = th->all_next)
+        if (th != me && !th->finished) {
+            th->finished = 1;
+            th->exit_code = code;
+            CPU *cpu = th == &main_thread_rec ? main_cpu : th->cpu;
+            if (cpu)
+                mutexes_abandon_locked(cpu);
+            if (deterministic && cpu)   /* (--test: it takes no more turns, or a sleep in a DllMain of the
+                                           detach could hand the turn to it and wait for ever) */
+                for (int i = 0; i < nparts; i++)
+                    if (parts[i].cpu == cpu)
+                        parts[i].state = P_DONE;
+        }
+    kick();
+    pthread_mutex_unlock(&klock);
+    *missing = left;
+    return n;
+}
+
+void sync_init(void)
+{
+    /* the main thread: a thread of the program like the others (its record has no CPU until its
+       handle is duplicated; main_cpu is its CPU) */
+    main_thread_rec.pt = pthread_self();
+    pthread_mutex_lock(&klock);
+    main_thread_rec.all_next = all_threads;
+    all_threads = &main_thread_rec;
+    pthread_mutex_unlock(&klock);
+    thread_begins(&main_thread_rec);
+#ifndef _WIN32
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = stop_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(STOP_SIGNAL, &sa, NULL);
+#endif
+}
 
 /* In a forked child (the register audit's, fncheck's): the critical sections the forking thread
    held still name its kernel thread id as their owner, and the child's thread has another, so
@@ -833,7 +1088,6 @@ void semaphore_take_locked(uint32_t h) { Semaphore *s = handle_get(h, H_SEMAPHOR
    saw it signalled at once); the main thread gets a record of its own that never finishes. Files
    and finds keep their one handle (their objects go when it is closed). DUPLICATE_CLOSE_SOURCE (1)
    closes the source. */
-static Thread main_thread_rec;          /* (the main thread's, for its duplicated handle) */
 API(KERNEL32, DuplicateHandle, 7)
 {
     uint32_t h = ARG(1), nh = h;

@@ -150,6 +150,36 @@ if [ $st = 1 ] && grep -a -q '^DIFFER mix_other {0xdeadbeef' $B/fncheck_mutant/f
 else
     echo "stub game (fncheck mutant): FAILED (exit $st: $line; $B/fncheck_mutant/fncheck.txt)"; fail=1
 fi
+# ExitProcess (main.c process_exit_detach): the other threads (a busy one, one waiting) stopped first,
+# then DLL_PROCESS_DETACH to each loaded DLL, last loaded first; the stub's DLL writes detach.txt from it
+rm -f $B/user/result.txt $B/user/detach.txt
+set +e
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_exit.log" >/dev/null 2>&1
+code=$?
+set -e
+printf 'dll_process_detach 1\nexit_others_stopped 1\ndll_detach_reverse_order 1\n' > $B/detach_want.txt
+if [ $code = 42 ] && cmp -s $B/user/result.txt tests/stubgame/expected.txt && cmp -s $B/user/detach.txt $B/detach_want.txt; then
+    echo "stub game (ExitProcess): ok, threads stopped, DLLs detached in reverse order"
+else
+    echo "stub game (ExitProcess): FAILED (exit $code; $B/run_exit.log, $B/user/detach.txt: $(tr '\n' ' ' < $B/user/detach.txt 2>/dev/null))"
+    fail=1
+fi
+# ... and when a DLL's detach enters a critical section that a stopped thread owns, the process ends
+# there with the ExitProcess code and one log line, as Windows since Vista (game.c exit_test)
+rm -f $B/user/result.txt $B/user/detach.txt
+: > $B/user/exit_cs_held.txt
+set +e
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_exit_cs.log" >/dev/null 2>&1
+code=$?
+set -e
+rm -f $B/user/exit_cs_held.txt
+if [ $code = 42 ] && [ ! -e $B/user/detach.txt ] && grep -q 'owned by a thread stopped at exit' $B/run_exit_cs.log &&
+   ! grep -q 'did not finish in 10 s' $B/run_exit_cs.log; then
+    echo "stub game (ExitProcess, critical section of a stopped thread): ok, the process ended there"
+else
+    echo "stub game (ExitProcess, critical section of a stopped thread): FAILED (exit $code; $B/run_exit_cs.log)"
+    fail=1
+fi
 # The register audit (runtime/rewrite/audit.c, STUB_AUDIT=1): the rewrite checked against the
 # translation on the game's own call; the deliberate ebx bug (STUB_MIX_MUTANT=ebx) must show
 for m in none ebx; do

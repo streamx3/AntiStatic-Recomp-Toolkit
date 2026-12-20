@@ -26,6 +26,7 @@ static __thread unsigned dll_value = 0x5678;
 static unsigned seen_in_dllmain;
 static volatile LONG thread_calls;      /* DLL_THREAD_ATTACH calls of DllMain */
 static unsigned disable_answer;         /* DisableThreadLibraryCalls: 0 if it said yes, else the error */
+static volatile LONG *detached_flag;    /* (ExitProcess) set at its DLL_PROCESS_DETACH */
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
 {
@@ -37,6 +38,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
     }
     if (reason == DLL_THREAD_ATTACH)
         InterlockedIncrement(&thread_calls);
+    if (reason == DLL_PROCESS_DETACH && detached_flag)
+        *detached_flag = 1;
     return TRUE;
 }
 
@@ -48,3 +51,5 @@ __declspec(dllexport) unsigned __cdecl stubtls_seen(void) { return seen_in_dllma
 __declspec(dllexport) unsigned __cdecl stubtls_thread_calls(void) { return (unsigned)thread_calls; }
 /* what DisableThreadLibraryCalls answered it: 0 yes, else the error (126) */
 __declspec(dllexport) unsigned __cdecl stubtls_disable_answer(void) { return disable_answer; }
+/* (ExitProcess) the word its DLL_PROCESS_DETACH sets */
+__declspec(dllexport) void __cdecl stubtls_watch(volatile LONG *flag) { detached_flag = flag; }

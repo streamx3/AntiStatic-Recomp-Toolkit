@@ -5,6 +5,23 @@ C changes).
 
 ## Unreleased
 
+- **ExitProcess stops the other threads and sends DLL_PROCESS_DETACH** (runtime/win32/main.c, sync.c,
+  runtime.h), as Windows: the exiting thread takes the loader lock, stops every other thread of the program
+  where that thread holds no lock of the runtime's or the C library's (each thread counts itself into and out
+  of the runtime: HOSTFN, API and METHOD do it; a thread inside is stopped only where it waits or holds
+  nothing), waits until each has confirmed (2 s at most), marks them ended (handles signalled with the exit
+  code, their mutexes abandoned), and then calls every started DLL's TLS callbacks and DllMain with
+  DLL_PROCESS_DETACH, last started first, then the program's TLS callbacks. It ended the process at once with
+  no DLL call. If the exiting thread then needs a critical section a stopped thread owns, the process ends
+  there (as Windows since Vista); if the exit hangs anyway (a program's own spin lock), a watchdog ends it
+  after 10 s without taking any lock. The console control default handler exits this way too, and a console
+  event after the stop has begun is dropped. New weak hook `port_process_exit` (a port's host threads let go
+  of the program's state first). Not covered by the stop: the Direct3D bridges' own call macros and
+  timeSetEvent's threads (the watchdog only). Stub game: two new runs (ExitProcess with a busy and a waiting
+  thread; a DLL's detach that needs a stopped thread's critical section).
+- No regenerate (the runtime only). A program's DLLs now run their DLL_PROCESS_DETACH code at exit (C runtimes
+  flush and close their files there), and ExitProcess waits for the other threads' stop (under 1 ms when
+  they run the program's code or wait; at most 2 s).
 - **DllMain and TLS callbacks run under a loader lock** (runtime/win32/main.c), as on Windows: one
   process-wide recursive lock around PROCESS_ATTACH (start-up and LoadLibrary) and each new thread's
   THREAD_ATTACH calls. Without it threads started back to back ran their attach phases at the same time and
