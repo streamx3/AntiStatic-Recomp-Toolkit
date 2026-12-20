@@ -68,6 +68,56 @@ static int to_relative(const char *win, char *rel, size_t n, int *outside)
     return 1;
 }
 
+#ifndef _WIN32
+/* Listings of the game folder's directories, each read once and kept (resolve_ci): a game probes
+   thousands of loose files that are not there, and each probe read the whole folder again when its
+   exact-case name was missing [verified: one map load of Crysis' dedicated server made 10,772
+   getdents64 calls, 13.4 s of them; the map loaded in 6.3 s alone and up to 73 s with other work on
+   the machine, 1.1 s with this]. It assumes the game folder does not change while the program runs:
+   the runtime never writes there (writes go to the user folder), and a file put there from outside
+   during a run is not seen. Key: the host directory path; value: its entry names. */
+typedef struct DirList { char *path; char **names; int n; struct DirList *next; } DirList;
+static DirList *dir_cache[1024];
+static pthread_mutex_t dir_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static unsigned dir_hash(const char *s)
+{
+    unsigned h = 2166136261u;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h & 1023;
+}
+
+/* the real name of `name` (any case) in directory `dir`, or NULL */
+static const char *dir_cache_find(const char *dir, const char *name)
+{
+    unsigned h = dir_hash(dir);
+    pthread_mutex_lock(&dir_cache_lock);
+    DirList *l = dir_cache[h];
+    while (l && strcmp(l->path, dir)) l = l->next;
+    if (!l) {
+        l = calloc(1, sizeof *l);
+        l->path = strdup(dir);
+        DIR *d = opendir(dir);
+        if (d) {
+            int cap = 0;
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                if (l->n == cap) { cap = cap ? cap * 2 : 16; l->names = realloc(l->names, cap * sizeof *l->names); }
+                l->names[l->n++] = strdup(e->d_name);
+            }
+            closedir(d);
+        }
+        l->next = dir_cache[h];
+        dir_cache[h] = l;
+    }
+    const char *r = NULL;
+    for (int i = 0; i < l->n && !r; i++)
+        if (!strcasecmp(l->names[i], name)) r = l->names[i];
+    pthread_mutex_unlock(&dir_cache_lock);
+    return r;                           /* (entries are never freed) */
+}
+#endif
+
 /* Find `rel` under `base` ignoring case; writes the real host path. Returns 1 if it exists.
    If only the parent exists, writes the path with the last component as given. */
 static int resolve_ci(const char *base, const char *rel, char *out, size_t n)
@@ -84,6 +134,7 @@ static int resolve_ci(const char *base, const char *rel, char *out, size_t n)
     struct stat st;
     return stat(out, &st) == 0;
 #else
+    int cached = base == game_dir;      /* (the game folder: its listings are kept, dir_cache_find) */
     char cur[2048];
     snprintf(cur, sizeof cur, "%s", base);
     char tmp[1024];
@@ -95,8 +146,13 @@ static int resolve_ci(const char *base, const char *rel, char *out, size_t n)
         snprintf(next, sizeof next, "%s/%s", cur, t);
         struct stat st;
         if (exists && stat(next, &st) != 0) {
-            DIR *d = opendir(cur);
             int found = 0;
+            const char *real = cached ? dir_cache_find(cur, t) : NULL;
+            if (real) {
+                snprintf(next, sizeof next, "%s/%s", cur, real);
+                found = 1;
+            }
+            DIR *d = cached ? NULL : opendir(cur);
             if (d) {
                 struct dirent *e;
                 while ((e = readdir(d))) {

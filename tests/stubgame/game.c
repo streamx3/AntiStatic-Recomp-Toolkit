@@ -485,6 +485,10 @@ void __stdcall start(void)
     RegQueryValueExA(k, "Value", NULL, &type, (BYTE *)&back, &size);
     RegCloseKey(k);
     line("registry_back", back);
+    /* the game folder's files in any case (its folder listings are read once and kept), and one that
+       is not there in any case */
+    line("game_file_any_case", GetFileAttributesA("c:\\STUB\\cd\\DISC.TXT") != INVALID_FILE_ATTRIBUTES);
+    line("game_file_missing", GetFileAttributesA("C:\\Stub\\CD\\nothing.txt") == INVALID_FILE_ATTRIBUTES);
 
     DWORD t0 = GetTickCount();
     Sleep(20);

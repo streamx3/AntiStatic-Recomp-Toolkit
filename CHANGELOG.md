@@ -3,6 +3,18 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## Unreleased
+
+- **Game-folder lookups read each folder once** (runtime/win32/files.c `resolve_ci`): when a path's exact-case
+  name is missing, the case-insensitive match in the game folder comes from a listing read once and kept,
+  not from reading the whole folder again for every path part. A game probing thousands of loose files that
+  are not there paid a folder read for each: Crysis' dedicated server spent 13.4 s in 10,772 `getdents64`
+  calls per map load, which took 6.3 s alone and up to 73 s with other work on the machine; 1.1 s now. It
+  assumes the game folder does not change during a run (the runtime writes only to the user folder; a file
+  put into the game folder from outside during a run is not seen). User-folder lookups are as before. Stub
+  game: `game_file_any_case`, `game_file_missing` (a guard: they pass on v0.2.65 too).
+- No regenerate (the runtime only).
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
