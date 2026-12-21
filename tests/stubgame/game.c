@@ -553,7 +553,8 @@ static DWORD WINAPI exit_busy(LPVOID arg)
     }
 }
 static DWORD WINAPI exit_waiter(LPVOID arg) { WaitForSingleObject((HANDLE)arg, INFINITE); return 0; }
-static void exit_test(void)
+static DWORD WINAPI exit_last(LPVOID arg) { Sleep(30); return (DWORD)(UINT_PTR)arg; }
+static void exit_test(int with_threads)
 {
     watch3_fn plain = (watch3_fn)GetProcAddress(GetModuleHandleA("stubplain.dll"), "stubplain_watch");
     watch1_fn tls = (watch1_fn)GetProcAddress(GetModuleHandleA("stubtls.dll"), "stubtls_watch");
@@ -562,6 +563,8 @@ static void exit_test(void)
     InitializeCriticalSection(&exit_cs);
     plain(&exit_busy_count, &exit_tls_detached, &exit_cs);
     tls(&exit_tls_detached);
+    if (!with_threads)
+        return;
     int cs_held = GetFileAttributesA("exit_cs_held.txt") != INVALID_FILE_ATTRIBUTES;
     CreateThread(NULL, 0, exit_waiter, CreateEventA(NULL, TRUE, FALSE, NULL), 0, NULL);
     CreateThread(NULL, 0, exit_busy, (LPVOID)(INT_PTR)cs_held, 0, NULL);
@@ -656,6 +659,14 @@ void __stdcall start(void)
     DWORD wrote = 0;
     WriteFile(h, out, (DWORD)outn, &wrote, NULL);
     CloseHandle(h);
-    exit_test();
+    if (GetFileAttributesA("exit_by_thread.txt") != INVALID_FILE_ATTRIBUTES) {
+        /* EXITTHREAD on the first thread (exit_by_thread.txt, run.sh): it ends alone, the process lives on
+           while another thread runs, and that thread's end, the last, ends the process as ExitProcess
+           with its code, DLL_PROCESS_DETACH included */
+        exit_test(0);
+        CreateThread(NULL, 0, exit_last, (LPVOID)(UINT_PTR)(wrote == (DWORD)outn ? 42 : 1), 0, NULL);
+        ExitThread(5);
+    }
+    exit_test(1);
     ExitProcess(wrote == (DWORD)outn ? 42 : 1);
 }

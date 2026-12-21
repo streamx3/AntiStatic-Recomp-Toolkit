@@ -5,6 +5,15 @@ C changes).
 
 ## Unreleased
 
+- **ExitThread on the first thread ends that thread only** (runtime/win32/sync.c), as Windows documents: its
+  DLL_THREAD_DETACH calls, its handle signalled with its code, its mutexes abandoned, and the process lives on
+  while other threads run. It ended the process at once with no DLL call. And the last thread's end
+  (ExitThread or a return from its start routine) now ends the process as ExitProcess with that thread's code,
+  DLL_PROCESS_DETACH included ("if the thread is the last thread in the process when this function is called,
+  the thread's process is also terminated"). The program's entry point returning still ends the process at
+  once, as before. Stub game: a run whose first thread calls ExitThread (exit code 5, no DLL call, without
+  this).
+- No regenerate (the runtime only).
 - **DllMain gets DLL_THREAD_DETACH** (runtime/win32/main.c, tls.c, sync.c) when a thread ends by itself (its
   start routine returns or it calls ExitThread): every started DLL, last started first, its TLS callbacks and
   then its DllMain unless it disabled thread calls, then the program's TLS callbacks, under the loader lock, as

@@ -573,6 +573,65 @@ API(KERNEL32, WaitForMultipleObjects, 4)
 }
 
 /* ------------------------------------------------------------------ threads */
+/* how many threads of the program other than `me` have not ended (klock held) */
+static int threads_alive_locked(Thread *me)
+{
+    int n = 0;
+    for (Thread *th = all_threads; th; th = th->all_next)
+        if (th != me && !th->finished)
+            n++;
+    return n;
+}
+
+/* A THREAD ENDS BY ITSELF: it called ExitThread, or its start routine returned (Windows' thread start
+   then calls ExitThread with the return value). The first thread is a thread like the others here.
+   What Windows documents for ExitThread: the entry point of every DLL is called with
+   DLL_THREAD_DETACH, the thread's object becomes signalled with the exit code, and "if the thread is
+   the last thread in the process when this function is called, the thread's process is also
+   terminated"; a process ends when its last thread does, not when its first does.
+   - Not the last thread: DLL_THREAD_DETACH (tls_thread_end), its mutexes abandoned, its stack, TEB
+     and TLS given to the next thread, the handle signalled; the caller then ends the host thread.
+   - The last thread: ExitProcess(code) in its place, i.e. DLL_PROCESS_DETACH and no thread call, the
+     process's exit code the thread's. (That kernel32's ExitThread calls ExitProcess for the last
+     thread is from the ReactOS and Wine sources as remembered, not verified on Windows; documented
+     is only that the process ends.)
+   - The other threads ended while this one made its detach calls (each saw the other alive): the
+     process ends here with this thread's code and no further DLL call, as the kernel ends a process
+     whose last thread has gone. */
+static void thread_ends(CPU *self, Thread *t, uint32_t code)
+{
+    extern void process_exit_detach(CPU *c, int code) __attribute__((noreturn));
+    extern void cpu_release(CPU *c);
+    pthread_mutex_lock(&klock);
+    int others = threads_alive_locked(t);
+    pthread_mutex_unlock(&klock);
+    if (!others) {
+        LOG(LOG_ALWAYS, "thread %d ended as the last thread of the process (exit code %u): ExitProcess in its place",
+            self->thread_index, code);
+        process_exit_detach(self, (int)code);
+    }
+    if (t == &main_thread_rec)
+        LOG(LOG_ALWAYS, "ExitThread(%u) on the first thread: it ends alone, the process goes on with %d other thread(s)",
+            code, others);
+    tls_thread_end(self);               /* DLL_THREAD_DETACH: TLS callbacks and DllMain (tls.c) */
+    pthread_mutex_lock(&klock);
+    mutexes_abandon_locked(self);
+    cpu_release(self);                  /* (its stack, TEB, TLS for the next thread: before the others' turn,
+                                           so which thread gets them doesn't depend on timing) */
+    t->exit_code = code;
+    t->finished = 1;
+    if (deterministic) {
+        int me = det_me(self);
+        parts[me].state = P_DONE;
+        det_schedule(me, 1);
+    }
+    kick();
+    others = threads_alive_locked(t);
+    pthread_mutex_unlock(&klock);
+    if (!others && !__atomic_load_n(&rt_stopping, __ATOMIC_SEQ_CST))
+        game_exit((int)code);
+}
+
 static void *thread_main(void *arg)
 {
     Thread *t = arg;
@@ -593,21 +652,7 @@ static void *thread_main(void *arg)
     dlls_thread_notify(t->cpu, 2);      /* DLL_THREAD_ATTACH (the translated C runtimes' per-thread data) */
     LOG(LOG_THREAD, "thread %d starts at %08x(%08x)", t->cpu->thread_index, t->start, t->param);
     uint32_t r = t->host_start ? t->host_start(t->cpu, t->param) : guest_call(t->cpu, t->start, 1, t->param);
-    tls_thread_end(t->cpu);             /* DLL_THREAD_DETACH: TLS callbacks and DllMain (tls.c) */
-    pthread_mutex_lock(&klock);
-    mutexes_abandon_locked(t->cpu);
-    extern void cpu_release(CPU *c);
-    cpu_release(t->cpu);                /* (its stack, TEB, TLS for the next thread: before the others' turn,
-                                           so which thread gets them doesn't depend on timing) */
-    t->exit_code = r;
-    t->finished = 1;
-    if (deterministic) {
-        int me = det_me(t->cpu);
-        parts[me].state = P_DONE;
-        det_schedule(me, 1);
-    }
-    kick();
-    pthread_mutex_unlock(&klock);
+    thread_ends(t->cpu, t, r);
     LOG(LOG_THREAD, "thread %d returned %u", t->cpu->thread_index, r);
     return NULL;
 }
@@ -709,23 +754,12 @@ API(KERNEL32, ExitThread, 1)
     CPU *self = current_cpu();
     Thread *t = self->thread;
     LOG(LOG_THREAD, "ExitThread(%u) on thread %d", ARG(0), self->thread_index);
+    if (!t && self == main_cpu)
+        t = &main_thread_rec;           /* (the first thread: it ends alone, the process lives on while
+                                           other threads run: thread_ends) */
     if (!t)
         game_exit((int)ARG(0));
-    uint32_t code = ARG(0);
-    tls_thread_end(self);
-    pthread_mutex_lock(&klock);
-    mutexes_abandon_locked(self);
-    extern void cpu_release(CPU *c);
-    cpu_release(self);
-    t->exit_code = code;
-    t->finished = 1;
-    if (deterministic) {
-        int me = det_me(self);
-        parts[me].state = P_DONE;
-        det_schedule(me, 1);
-    }
-    kick();
-    pthread_mutex_unlock(&klock);
+    thread_ends(self, t, ARG(0));
     pthread_exit(NULL);
 }
 
@@ -1085,7 +1119,8 @@ void semaphore_take_locked(uint32_t h) { Semaphore *s = handle_get(h, H_SEMAPHOR
 /* A new handle to the same object, as Windows (SwARc 76e4a75): closing the original leaves the
    duplicate working. GetCurrentThread()'s 0xfffffffe becomes a real handle to the calling thread
    (it meant "the caller" to whichever thread used it later: a watchdog waiting on the main thread
-   saw it signalled at once); the main thread gets a record of its own that never finishes. Files
+   saw it signalled at once); the main thread gets a record of its own, signalled when that thread ends
+   (ExitThread on it: thread_ends). Files
    and finds keep their one handle (their objects go when it is closed). DUPLICATE_CLOSE_SOURCE (1)
    closes the source. */
 API(KERNEL32, DuplicateHandle, 7)

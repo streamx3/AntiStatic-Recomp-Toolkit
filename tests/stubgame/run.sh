@@ -180,6 +180,22 @@ else
     echo "stub game (ExitProcess, critical section of a stopped thread): FAILED (exit $code; $B/run_exit_cs.log)"
     fail=1
 fi
+# ExitThread on the first thread (sync.c thread_ends): it ends alone; the other thread's end, the last,
+# ends the process as ExitProcess with that thread's code (42), DLL_PROCESS_DETACH included
+rm -f $B/user/result.txt $B/user/detach.txt
+: > $B/user/exit_by_thread.txt
+set +e
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_exit_thread.log" >/dev/null 2>&1
+code=$?
+set -e
+rm -f $B/user/exit_by_thread.txt
+if [ $code = 42 ] && cmp -s $B/user/result.txt tests/stubgame/expected.txt && cmp -s $B/user/detach.txt $B/detach_want.txt &&
+   grep -q 'ExitThread(5) on the first thread' $B/run_exit_thread.log; then
+    echo "stub game (ExitThread on the first thread): ok, the last thread's end ended the process"
+else
+    echo "stub game (ExitThread on the first thread): FAILED (exit $code; $B/run_exit_thread.log)"
+    fail=1
+fi
 # The register audit (runtime/rewrite/audit.c, STUB_AUDIT=1): the rewrite checked against the
 # translation on the game's own call; the deliberate ebx bug (STUB_MIX_MUTANT=ebx) must show
 for m in none ebx; do
