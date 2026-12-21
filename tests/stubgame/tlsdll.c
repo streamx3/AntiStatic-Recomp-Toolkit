@@ -25,6 +25,7 @@ __attribute__((used)) const IMAGE_TLS_DIRECTORY32 _tls_used = {
 static __thread unsigned dll_value = 0x5678;
 static unsigned seen_in_dllmain;
 static volatile LONG thread_calls;      /* DLL_THREAD_ATTACH calls of DllMain */
+static volatile LONG thread_detach_calls;   /* DLL_THREAD_DETACH calls of DllMain */
 static unsigned disable_answer;         /* DisableThreadLibraryCalls: 0 if it said yes, else the error */
 static volatile LONG *detached_flag;    /* (ExitProcess) set at its DLL_PROCESS_DETACH */
 
@@ -38,6 +39,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
     }
     if (reason == DLL_THREAD_ATTACH)
         InterlockedIncrement(&thread_calls);
+    if (reason == DLL_THREAD_DETACH)
+        InterlockedIncrement(&thread_detach_calls);
     if (reason == DLL_PROCESS_DETACH && detached_flag)
         *detached_flag = 1;
     return TRUE;
@@ -49,6 +52,8 @@ __declspec(dllexport) unsigned __cdecl stubtls_next(void) { return dll_value++; 
 __declspec(dllexport) unsigned __cdecl stubtls_seen(void) { return seen_in_dllmain + 0x10000u * (unsigned)detached_before; }
 /* DLL_THREAD_ATTACH calls of DllMain (the DLL asked for none, and was refused: one per thread since) */
 __declspec(dllexport) unsigned __cdecl stubtls_thread_calls(void) { return (unsigned)thread_calls; }
+/* DLL_THREAD_DETACH calls of DllMain: one per thread that ended since it was loaded */
+__declspec(dllexport) unsigned __cdecl stubtls_thread_detach_calls(void) { return (unsigned)thread_detach_calls; }
 /* what DisableThreadLibraryCalls answered it: 0 yes, else the error (126) */
 __declspec(dllexport) unsigned __cdecl stubtls_disable_answer(void) { return disable_answer; }
 /* (ExitProcess) the word its DLL_PROCESS_DETACH sets */

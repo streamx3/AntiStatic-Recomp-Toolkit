@@ -65,6 +65,7 @@ dll_tls_dllmain_and_early_detach 22136
 dll_thread_calls_disabled 0
 dll_disable_thread_calls_static_tls 126
 dll_thread_calls_static_tls 1
+dll_thread_detach_calls 1
 cd_drive_type 5
 cd_label STUBCD
 cd_file on the disc

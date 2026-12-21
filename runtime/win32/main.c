@@ -1279,17 +1279,24 @@ void dlls_attach(CPU *c)
     tls_callbacks(c, &module_table[0], 1);   /* the program's TLS callbacks, before its entry point */
 }
 
-/* a thread's start (reason 2): each started DLL's TLS callbacks and DllMain, then the program's
-   TLS callbacks (XP's LdrpInitializeThread) */
+/* A thread's start (reason 2, DLL_THREAD_ATTACH) and its end (reason 3, DLL_THREAD_DETACH: it returned
+   from its start routine or called ExitThread; not a thread stopped by ExitProcess), as Windows
+   (LdrpInitializeThread, LdrShutdownThread), under the loader lock: for every started DLL its TLS
+   callbacks and then its DllMain unless it disabled thread calls (DisableThreadLibraryCalls); then the
+   program's TLS callbacks. (A DLL started after the thread was made gets no start call from it and
+   still its end call, as Windows documents.) The DLLs go in the order they were started for a start
+   and in the reverse order for an end [guess: whether this is Windows' order is not established;
+   Windows documents none, Wine uses this one, and XP's loader may walk its load order for a start,
+   which differs when a DLL brings in DLLs it imports]. */
 void dlls_thread_notify(CPU *c, int reason)
 {
     loader_enter();
-    for (int i = 1; i < module_count && i < 64; i++)
-        if (module_attached[i]) {
-            tls_callbacks(c, &module_table[i], (uint32_t)reason);
-            if (module_table[i].entry && !module_no_thread_calls[i])
-                guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
-        }
+    for (int k = 0; k < nattach_order; k++) {
+        int i = module_attach_order[reason == 3 ? nattach_order - 1 - k : k];
+        tls_callbacks(c, &module_table[i], (uint32_t)reason);
+        if (module_table[i].entry && !module_no_thread_calls[i])
+            guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
+    }
     tls_callbacks(c, &module_table[0], (uint32_t)reason);
     loader_leave();
 }

@@ -5,6 +5,14 @@ C changes).
 
 ## Unreleased
 
+- **DllMain gets DLL_THREAD_DETACH** (runtime/win32/main.c, tls.c, sync.c) when a thread ends by itself (its
+  start routine returns or it calls ExitThread): every started DLL, last started first, its TLS callbacks and
+  then its DllMain unless it disabled thread calls, then the program's TLS callbacks, under the loader lock, as
+  Windows' LdrShutdownThread. Only the TLS callbacks were called, so a DLL's per-thread data (a C runtime's)
+  was never freed. DLL_THREAD_ATTACH now goes in the order the DLLs were started (it went in the build
+  table's); whether that is Windows' order is not established. A thread stopped by ExitProcess gets no detach
+  call, as on Windows. Stub game: `dll_thread_detach_calls` (0 without this).
+- No regenerate (the runtime only).
 - **ExitProcess stops the other threads and sends DLL_PROCESS_DETACH** (runtime/win32/main.c, sync.c,
   runtime.h), as Windows: the exiting thread takes the loader lock, stops every other thread of the program
   where that thread holds no lock of the runtime's or the C library's (each thread counts itself into and out

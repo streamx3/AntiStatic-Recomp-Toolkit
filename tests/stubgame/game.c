@@ -519,6 +519,9 @@ static void tls_dll_test(void)
     line("dll_disable_thread_calls_static_tls", answer ? answer() : 99);
     u_fn thread_calls = (u_fn)GetProcAddress(m, "stubtls_thread_calls");
     line("dll_thread_calls_static_tls", thread_calls ? thread_calls() : 99);
+    /* ... and DllMain(DLL_THREAD_DETACH) when that thread ended (the TLS callbacks alone before) */
+    u_fn detach_calls = (u_fn)GetProcAddress(m, "stubtls_thread_detach_calls");
+    line("dll_thread_detach_calls", detach_calls ? detach_calls() : 99);
 }
 
 static void link_test(void)

@@ -46,11 +46,11 @@ void tls_setup(void)
             /* (Windows Vista and later give a LoadLibrary'd DLL its block in every thread at load;
                here every module is mapped and relocated at start, so its index and every thread's
                copy of its template exist from the first thread on: the same blocks, made earlier.
-               Its callbacks still wait for LoadLibrary: module_attach, and tls_thread_end checks
-               module_started. Without the blocks such a DLL read its TLS through a null slot and
-               crashed in DllMain [verified: a hand-made DLL with static TLS loaded by LoadLibrary,
-               outside the toolkit]. Its index is taken even if it is never loaded, and FreeLibrary
-               keeps the blocks.) */
+               Its callbacks still wait for LoadLibrary: module_attach, and a thread's start and end
+               call the started DLLs only (main.c dlls_thread_notify). Without the blocks such a DLL
+               read its TLS through a null slot and crashed in DllMain [verified: a hand-made DLL with
+               static TLS loaded by LoadLibrary, outside the toolkit]. Its index is taken even if it is
+               never loaded, and FreeLibrary keeps the blocks.) */
             LOG(LOG_ALWAYS, "%s has static TLS and is loaded later (LoadLibrary): given from the start, "
                 "as Windows Vista and later give it at load", m->name);
         if (tls_count == TLS_MAX)
@@ -122,14 +122,11 @@ void tls_callbacks(CPU *c, const ModuleEntry *m, uint32_t reason)
     }
 }
 
-/* a thread's end: THREAD_DETACH callbacks, the DLLs' then the program's, as XP's
-   LdrShutdownThread (only those: the DLLs' DllMain gets no THREAD_DETACH, as before) */
+/* a thread's end (it returned from its start routine or called ExitThread), as Windows'
+   LdrShutdownThread: every started DLL, last started first, gets its THREAD_DETACH TLS callbacks and
+   then DllMain(DLL_THREAD_DETACH) unless it disabled thread calls; then the program's TLS callbacks;
+   all under the loader lock (main.c dlls_thread_notify) */
 void tls_thread_end(CPU *c)
 {
-    if (!tls_has_callbacks)
-        return;
-    for (int i = 1; i < module_count; i++)
-        if (module_started(&module_table[i]))   /* (not a LoadLibrary'd DLL before it is loaded) */
-            tls_callbacks(c, &module_table[i], 3);
-    tls_callbacks(c, &module_table[0], 3);
+    dlls_thread_notify(c, 3);
 }

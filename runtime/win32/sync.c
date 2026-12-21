@@ -593,7 +593,7 @@ static void *thread_main(void *arg)
     dlls_thread_notify(t->cpu, 2);      /* DLL_THREAD_ATTACH (the translated C runtimes' per-thread data) */
     LOG(LOG_THREAD, "thread %d starts at %08x(%08x)", t->cpu->thread_index, t->start, t->param);
     uint32_t r = t->host_start ? t->host_start(t->cpu, t->param) : guest_call(t->cpu, t->start, 1, t->param);
-    tls_thread_end(t->cpu);             /* THREAD_DETACH TLS callbacks (tls.c) */
+    tls_thread_end(t->cpu);             /* DLL_THREAD_DETACH: TLS callbacks and DllMain (tls.c) */
     pthread_mutex_lock(&klock);
     mutexes_abandon_locked(t->cpu);
     extern void cpu_release(CPU *c);
